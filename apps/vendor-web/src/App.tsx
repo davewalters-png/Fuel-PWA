@@ -1,22 +1,30 @@
 import { useEffect, useMemo, useState, type FormEvent } from "react";
 import {
+  fetchAuthProtocols,
   fetchDashboard,
   fetchHealth,
+  fetchMe,
   fetchOrder,
   fetchOrders,
   fetchShops,
   fileToBase64,
+  loadStoredSession,
+  loginVendor,
+  logoutVendor,
   postVendorOrder,
   submitEstimate,
   uploadInvoice,
 } from "./api";
 import type {
+  AuthProtocol,
+  AuthProtocolInfo,
   DashboardSummary,
   EstimateLine,
   HealthStatus,
   TmtShop,
   VendorRepairOrder,
   VendorRoStatus,
+  VendorSession,
   View,
 } from "./types";
 
@@ -70,6 +78,20 @@ function emptyLine(): EstimateLine {
 }
 
 export function App() {
+  const [session, setSession] = useState<VendorSession | null>(() =>
+    loadStoredSession(),
+  );
+  const [authReady, setAuthReady] = useState(false);
+  const [protocols, setProtocols] = useState<AuthProtocolInfo[]>([]);
+  const [demoVendors, setDemoVendors] = useState<
+    Array<{ vendorId: string; vendorName: string; protocolHints: string[] }>
+  >([]);
+  const [loginVendorId, setLoginVendorId] = useState("VND-SPEEDCO");
+  const [loginPassword, setLoginPassword] = useState("");
+  const [loginProtocol, setLoginProtocol] =
+    useState<AuthProtocol>("tmtPassword");
+  const [loginError, setLoginError] = useState<string | null>(null);
+
   const [view, setView] = useState<View>("dashboard");
   const [health, setHealth] = useState<HealthStatus | null>(null);
   const [shops, setShops] = useState<TmtShop[]>([]);
@@ -116,23 +138,80 @@ export function App() {
     setOrders(orderList);
   }
 
+  async function loadPortalData() {
+    const [h, shopList] = await Promise.all([fetchHealth(), fetchShops()]);
+    setHealth(h);
+    setShops(shopList);
+    if (shopList[0]) setNewShopId(shopList[0].shopId);
+    await refresh("ALL");
+  }
+
   useEffect(() => {
     void (async () => {
       try {
-        const [h, shopList] = await Promise.all([fetchHealth(), fetchShops()]);
+        const [h, auth] = await Promise.all([
+          fetchHealth(),
+          fetchAuthProtocols(),
+        ]);
         setHealth(h);
-        setShops(shopList);
-        if (shopList[0]) setNewShopId(shopList[0].shopId);
-        await refresh("ALL");
+        setProtocols(auth.protocols);
+        setDemoVendors(auth.demoVendors);
+        const existing = await fetchMe();
+        setSession(existing);
+        if (existing) {
+          await loadPortalData();
+        }
       } catch (err) {
         setToast({
           kind: "err",
           text: err instanceof Error ? err.message : "Unable to load portal",
         });
+      } finally {
+        setAuthReady(true);
       }
     })();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  async function onLogin(e: FormEvent) {
+    e.preventDefault();
+    setBusy(true);
+    setLoginError(null);
+    try {
+      const result = await loginVendor({
+        vendorId: loginVendorId.trim(),
+        password: loginPassword,
+        protocol: loginProtocol,
+      });
+      if (!result.success || !result.session) {
+        setLoginError(result.message || "Sign-in failed");
+        return;
+      }
+      setSession(result.session);
+      setLoginPassword("");
+      setToast({ kind: "ok", text: result.message });
+      await loadPortalData();
+      setView("dashboard");
+    } catch (err) {
+      setLoginError(err instanceof Error ? err.message : "Sign-in failed");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function onLogout() {
+    setBusy(true);
+    try {
+      await logoutVendor();
+      setSession(null);
+      setOrders([]);
+      setSummaries([]);
+      setSelected(null);
+      setToast({ kind: "ok", text: "Signed out" });
+    } finally {
+      setBusy(false);
+    }
+  }
 
   async function onShopChange(next: string) {
     setShopId(next);
@@ -185,8 +264,6 @@ export function App() {
     setToast(null);
     try {
       const order = await postVendorOrder({
-        vendorId: "VND-SPEEDCO",
-        vendorName: "SpeedCo Fleet Services",
         shopId: newShopId,
         unitId: newUnitId,
         complaint: newComplaint,
@@ -304,6 +381,148 @@ export function App() {
     0,
   );
 
+  if (!authReady) {
+    return (
+      <div className="app">
+        <header className="topbar">
+          <div className="brand-lockup">
+            <p className="brand-wordmark">Trimble</p>
+            <span className="brand-product">
+              Vendor Portal · TMT Fleet Maintenance
+            </span>
+          </div>
+        </header>
+        <main className="shell">
+          <p className="muted">Checking vendor credentials…</p>
+        </main>
+      </div>
+    );
+  }
+
+  if (!session) {
+    return (
+      <div className="app">
+        <header className="topbar">
+          <div className="brand-lockup">
+            <p className="brand-wordmark">Trimble</p>
+            <span className="brand-product">
+              Vendor Portal · TMT Fleet Maintenance
+            </span>
+          </div>
+          <div className="topbar-meta">
+            <span className="status-chip">
+              <span
+                className={`status-dot ${health?.ok ? "ok" : health ? "err" : ""}`}
+              />
+              {health?.mock ? "Mock TMT" : health?.ok ? "Live TMT" : "Connecting…"}
+            </span>
+          </div>
+        </header>
+
+        <main className="shell login-shell">
+          <section className="hero">
+            <h1>Vendor sign-in</h1>
+            <p>
+              Vendors must authenticate with the password assigned in TMT Vendor
+              Master, or an alternate portal security protocol configured by the
+              fleet.
+            </p>
+          </section>
+
+          <section className="panel login-panel">
+            <h2>Secure access</h2>
+            <p className="lead">
+              Choose a protocol, enter your TMT Vendor ID, and the credential
+              issued for that protocol.
+            </p>
+            <form onSubmit={onLogin}>
+              <div className="field" style={{ marginBottom: "0.85rem" }}>
+                <label htmlFor="auth-protocol">Security protocol</label>
+                <select
+                  id="auth-protocol"
+                  value={loginProtocol}
+                  onChange={(e) =>
+                    setLoginProtocol(e.target.value as AuthProtocol)
+                  }
+                >
+                  {protocols.map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.label}
+                    </option>
+                  ))}
+                </select>
+                <p className="muted" style={{ margin: "0.35rem 0 0" }}>
+                  {protocols.find((p) => p.id === loginProtocol)?.description}
+                </p>
+              </div>
+              <div className="field" style={{ marginBottom: "0.85rem" }}>
+                <label htmlFor="vendor-id">TMT Vendor ID</label>
+                <input
+                  id="vendor-id"
+                  value={loginVendorId}
+                  onChange={(e) => setLoginVendorId(e.target.value)}
+                  autoComplete="username"
+                  required
+                />
+              </div>
+              <div className="field" style={{ marginBottom: "0.85rem" }}>
+                <label htmlFor="vendor-secret">
+                  {loginProtocol === "portalToken"
+                    ? "Portal security token"
+                    : loginProtocol === "oidc"
+                      ? "SSO handoff code"
+                      : "TMT vendor password"}
+                </label>
+                <input
+                  id="vendor-secret"
+                  type="password"
+                  value={loginPassword}
+                  onChange={(e) => setLoginPassword(e.target.value)}
+                  autoComplete="current-password"
+                  required
+                />
+              </div>
+              {loginError && <div className="toast err">{loginError}</div>}
+              <div className="form-actions">
+                <button
+                  type="submit"
+                  className="btn btn-primary"
+                  disabled={busy || !loginPassword}
+                >
+                  Sign in
+                </button>
+              </div>
+            </form>
+            {demoVendors.length > 0 && (
+              <div className="demo-creds">
+                <h3>Demo credentials (mock TMT)</h3>
+                <ul>
+                  {demoVendors.map((v) => (
+                    <li key={v.vendorId}>
+                      <strong>{v.vendorId}</strong> — {v.vendorName}
+                      <div className="muted">
+                        Password: <code>TmtVendor!42</code> (SpeedCo) or{" "}
+                        <code>FleetNet#19</code> · Token:{" "}
+                        <code>PORTAL-SPEEDCO-DEMO</code> /{" "}
+                        <code>PORTAL-FLEETNET-DEMO</code>
+                      </div>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
+          </section>
+        </main>
+
+        <footer className="footer">
+          Trimble is a trademark of Trimble Inc. The globe and triangle mark is
+          not reproduced. Interface for TMT Fleet Maintenance Integration
+          Toolkit.
+        </footer>
+      </div>
+    );
+  }
+
   return (
     <div className="app">
       <header className="topbar">
@@ -314,12 +533,21 @@ export function App() {
           </span>
         </div>
         <div className="topbar-meta">
+          <span className="status-chip">{session.vendorName}</span>
           <span className="status-chip">
             <span
               className={`status-dot ${health?.ok ? "ok" : health ? "err" : ""}`}
             />
             {health?.mock ? "Mock TMT" : health?.ok ? "Live TMT" : "Connecting…"}
           </span>
+          <button
+            type="button"
+            className="btn btn-ghost topbar-signout"
+            onClick={() => void onLogout()}
+            disabled={busy}
+          >
+            Sign out
+          </button>
         </div>
       </header>
 
@@ -327,9 +555,9 @@ export function App() {
         <section className="hero">
           <h1>Vendor information portal</h1>
           <p>
-            Receive assigned vendor repair orders from TMT, submit estimates,
-            and upload final invoices into TMT vendor invoice scanning — filtered
-            by shop.
+            Signed in as {session.vendorName}. Receive assigned vendor repair
+            orders from TMT, submit estimates, and upload final invoices into TMT
+            vendor invoice scanning — filtered by shop.
           </p>
         </section>
 

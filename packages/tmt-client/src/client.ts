@@ -35,6 +35,18 @@ import {
   mockSubmitEstimate,
   mockUploadInvoice,
 } from "./vendor-mock-store.js";
+import {
+  VendorLoginSchema,
+  createAuthenticatedSession,
+  getSession,
+  listDemoCredentials,
+  mockAuthenticateVendor,
+  protocolLabel,
+  revokeSession,
+  type VendorAuthResult,
+  type VendorLoginInput,
+  type VendorSession,
+} from "./vendor-auth.js";
 
 export class TmtClient {
   private token?: string;
@@ -128,6 +140,96 @@ export class TmtClient {
 
   getMockTicket(ticketId: string) {
     return mockGetTicket(ticketId);
+  }
+
+  // --- Vendor authentication ---
+
+  listDemoVendorLogins() {
+    return listDemoCredentials();
+  }
+
+  getVendorSession(sessionToken?: string | null): VendorSession | null {
+    return getSession(sessionToken);
+  }
+
+  logoutVendor(sessionToken?: string | null): void {
+    revokeSession(sessionToken);
+  }
+
+  async authenticateVendor(
+    input: VendorLoginInput,
+  ): Promise<VendorAuthResult> {
+    const parsed = VendorLoginSchema.parse(input);
+
+    if (this.isMock) {
+      return mockAuthenticateVendor(parsed);
+    }
+
+    if (parsed.protocol === "oidc") {
+      return {
+        success: false,
+        mock: false,
+        message:
+          "Configure OIDC_ISSUER / OIDC_CLIENT_ID for enterprise SSO, then complete the IdP redirect.",
+      };
+    }
+
+    // Live path: validate against TMT Integration Toolkit vendor credentials.
+    try {
+      const payload = {
+        VendorID: parsed.vendorId,
+        Password: parsed.password,
+        AuthProtocol:
+          parsed.protocol === "portalToken" ? "PortalToken" : "VendorPassword",
+      };
+      const raw = await this.request(
+        "POST",
+        "/Fleet_ServiceCenter/VendorAuthenticate",
+        payload,
+      );
+      const obj = (raw ?? {}) as Record<string, unknown>;
+      const ok =
+        obj.Success === true ||
+        obj.success === true ||
+        obj.Authenticated === true ||
+        typeof obj.access_token === "string";
+      if (!ok) {
+        return {
+          success: false,
+          mock: false,
+          message: String(
+            obj.Message ??
+              obj.message ??
+              `Authentication failed via ${protocolLabel(parsed.protocol)}`,
+          ),
+        };
+      }
+
+      const vendorName = String(
+        obj.VendorName ?? obj.vendorName ?? parsed.vendorId,
+      );
+      const shops = Array.isArray(obj.Shops)
+        ? (obj.Shops as unknown[]).map(String)
+        : Array.isArray(obj.shops)
+          ? (obj.shops as unknown[]).map(String)
+          : [];
+      return createAuthenticatedSession({
+        vendorId: parsed.vendorId,
+        vendorName,
+        protocol: parsed.protocol,
+        shops,
+        mock: false,
+      });
+    } catch (err) {
+      return {
+        success: false,
+        mock: false,
+        message:
+          err instanceof Error
+            ? err.message
+            : `TMT authentication failed (${protocolLabel(parsed.protocol)})`,
+      };
+    }
   }
 
   // --- Vendor repair order / estimate / invoice scanning ---

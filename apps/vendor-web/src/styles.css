@@ -160,6 +160,56 @@ a {
   flex: 1;
 }
 
+.login-shell {
+  width: min(640px, 100%);
+}
+
+.login-panel {
+  animation: rise 580ms ease-out 80ms both;
+}
+
+.demo-creds {
+  margin-top: 1.35rem;
+  padding-top: 1rem;
+  border-top: 1px solid var(--border);
+}
+
+.demo-creds h3 {
+  margin: 0 0 0.55rem;
+  font-family: var(--font-display);
+  font-size: 1.1rem;
+  color: var(--trimble-blue-dark);
+}
+
+.demo-creds ul {
+  margin: 0;
+  padding-left: 1.1rem;
+  color: var(--trimble-gray);
+}
+
+.demo-creds li + li {
+  margin-top: 0.55rem;
+}
+
+.demo-creds code {
+  font-size: 0.85em;
+  background: var(--blue-pale);
+  padding: 0.1rem 0.35rem;
+  border-radius: 3px;
+}
+
+.topbar-signout {
+  color: #fff !important;
+  border-color: rgba(255, 255, 255, 0.35) !important;
+  padding: 0.4rem 0.75rem;
+  font-size: 0.85rem;
+}
+
+.topbar-signout:hover:not(:disabled) {
+  border-color: #fff !important;
+  background: rgba(255, 255, 255, 0.12);
+}
+
 .hero {
   display: grid;
   gap: 0.65rem;

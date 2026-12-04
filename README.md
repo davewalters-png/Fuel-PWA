@@ -15,10 +15,23 @@ Professionally Trimble Modus–branded web portal for outside vendors interfacin
 
 | Capability | How it works |
 |------------|--------------|
+| **Vendor login (required)** | TMT Vendor Master password, alternate portal security token, or optional OIDC SSO — session Bearer auth on all business APIs |
 | Post vendor repair orders | `POST /api/orders` → Integration Toolkit `POST /Fleet_ServiceCenter/Order` |
 | Receive & process estimates | `POST /api/orders/:id/estimate` → `POST /Fleet_ServiceCenter/Order/VendorEstimate` (enforces authorized amount / HTTP 417) |
 | Upload final invoice → TMT scanning | `POST /api/orders/:id/invoice` → `POST /Fleet_ServiceCenter/VendorInvoiceScan` |
 | Dashboard filtered by TMT shop | `GET /api/dashboard?shopId=` |
+
+See [`downloads/VENDOR-PORTAL-CAPABILITIES.md`](downloads/VENDOR-PORTAL-CAPABILITIES.md) and the illustrated walkthrough [`downloads/Trimble-Vendor-Portal-Walkthrough.pdf`](downloads/Trimble-Vendor-Portal-Walkthrough.pdf).
+
+### Security protocols
+
+Vendors must authenticate before using the portal:
+
+1. **tmtPassword** — password assigned on the vendor record in TMT  
+2. **portalToken** — alternate shared secret / one-time token from fleet security  
+3. **oidc** — enterprise IdP when configured  
+
+Mock demo: `VND-SPEEDCO` / `TmtVendor!42` (or portal token `PORTAL-SPEEDCO-DEMO`).
 
 ### Quick start (vendor portal)
 

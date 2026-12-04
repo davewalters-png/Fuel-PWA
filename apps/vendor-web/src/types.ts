@@ -76,4 +76,21 @@ export interface HealthStatus {
   service?: string;
 }
 
+export type AuthProtocol = "tmtPassword" | "portalToken" | "oidc";
+
+export interface AuthProtocolInfo {
+  id: AuthProtocol;
+  label: string;
+  description: string;
+}
+
+export interface VendorSession {
+  sessionToken: string;
+  vendorId: string;
+  vendorName: string;
+  protocol: AuthProtocol;
+  shops: string[];
+  expiresAt: string;
+}
+
 export type View = "dashboard" | "orders" | "detail";
