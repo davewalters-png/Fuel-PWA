@@ -1,3 +1,43 @@
+# TMT Fleet Maintenance integrations
+
+Monorepo with two Trimble-facing apps that share `@tmt-fueling/tmt-client` (Integration Toolkit):
+
+1. **Trimble Vendor Portal** — vendor repair orders, estimates, invoice scanning, shop dashboards  
+2. **YardFuel** — fuel ticket PWA (below)
+
+---
+
+# Trimble Vendor Portal
+
+Professionally Trimble Modus–branded web portal for outside vendors interfacing to **TMT Fleet Maintenance**.
+
+### Capabilities
+
+| Capability | How it works |
+|------------|--------------|
+| Post vendor repair orders | `POST /api/orders` → Integration Toolkit `POST /Fleet_ServiceCenter/Order` |
+| Receive & process estimates | `POST /api/orders/:id/estimate` → `POST /Fleet_ServiceCenter/Order/VendorEstimate` (enforces authorized amount / HTTP 417) |
+| Upload final invoice → TMT scanning | `POST /api/orders/:id/invoice` → `POST /Fleet_ServiceCenter/VendorInvoiceScan` |
+| Dashboard filtered by TMT shop | `GET /api/dashboard?shopId=` |
+
+### Quick start (vendor portal)
+
+```bash
+cp .env.example .env   # TMT_MOCK=true by default
+npm install
+npm run build:vendor
+npm run dev:vendor
+```
+
+- Portal UI: http://127.0.0.1:5174  
+- Vendor API: http://127.0.0.1:8790  
+
+Set `TMT_MOCK=false` and live `TMT_BASE_URL` / credentials to call your tenant’s Integration Toolkit. Confirm exact path/field names against `{server}/{app-path}/swagger` — adapters in `packages/tmt-client` can be adjusted per tenant.
+
+Brand colors follow the Trimble Modus palette (Trimble Blue `#0063a3`, Yellow `#fbad26`, Gray `#252a2e`). The UI uses the wordmark “Trimble”; the globe and triangle logo is not redrawn.
+
+---
+
 # YardFuel — TMT Fuel Ticket PWA
 
 Progressive Web App for recording fueling transactions (diesel, gasoline, propane) plus other dispensed products (antifreeze, oil, DEF), then pushing them into **TMT Fleet Maintenance** as fuel tickets through a shared Integration Toolkit client and MCP layer.
@@ -15,6 +55,9 @@ Browser PWA  ──POST /api/fuel-tickets──►  Express API
         TMT Integration Toolkit                         MCP stdio server
    POST /Fleet_ServiceCenter/FuelTicket            packages/tmt-mcp
    GET  /System/Unit                               (same client methods)
+
+Vendor Portal ──► vendor-api ──► same tmt-client
+   Order / VendorEstimate / VendorInvoiceScan / Shop dashboard
 ```
 
 The PWA never talks to TMT directly. Both the HTTP API and the MCP tools call `@tmt-fueling/tmt-client`, so agent-driven and browser-driven tickets produce the same payload.

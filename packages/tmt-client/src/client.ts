@@ -13,6 +13,28 @@ import {
   type TmtClientConfig,
   type TmtUnitSummary,
 } from "./types.js";
+import {
+  InvoiceUploadSchema,
+  SubmitEstimateSchema,
+  type CreateVendorOrderInput,
+  type DashboardSummary,
+  type EstimateResult,
+  type InvoiceScanResult,
+  type InvoiceUploadInput,
+  type SubmitEstimateInput,
+  type TmtShop,
+  type VendorRepairOrder,
+  type VendorRoStatus,
+} from "./vendor-types.js";
+import {
+  mockCreateVendorOrder,
+  mockDashboard,
+  mockGetVendorOrder,
+  mockListShops,
+  mockListVendorOrders,
+  mockSubmitEstimate,
+  mockUploadInvoice,
+} from "./vendor-mock-store.js";
 
 export class TmtClient {
   private token?: string;
@@ -106,6 +128,201 @@ export class TmtClient {
 
   getMockTicket(ticketId: string) {
     return mockGetTicket(ticketId);
+  }
+
+  // --- Vendor repair order / estimate / invoice scanning ---
+
+  async listShops(): Promise<TmtShop[]> {
+    if (this.isMock) return mockListShops();
+    const data = await this.request("GET", "/System/Shop");
+    return normalizeShops(data);
+  }
+
+  async listVendorOrders(filters?: {
+    vendorId?: string;
+    shopId?: string;
+    status?: VendorRoStatus | VendorRoStatus[];
+  }): Promise<VendorRepairOrder[]> {
+    if (this.isMock) return mockListVendorOrders(filters);
+
+    const params = new URLSearchParams();
+    if (filters?.vendorId) params.set("vendorId", filters.vendorId);
+    if (filters?.shopId && filters.shopId !== "ALL") {
+      params.set("shopId", filters.shopId);
+    }
+    if (filters?.status) {
+      const statuses = Array.isArray(filters.status)
+        ? filters.status
+        : [filters.status];
+      params.set("status", statuses.join(","));
+    }
+    const qs = params.toString();
+    const path = qs
+      ? `/Fleet_ServiceCenter/Order?${qs}`
+      : "/Fleet_ServiceCenter/Order";
+    const data = await this.request("GET", path);
+    return normalizeVendorOrders(data);
+  }
+
+  async getVendorOrder(orderId: string): Promise<VendorRepairOrder> {
+    if (this.isMock) return mockGetVendorOrder(orderId);
+    const data = await this.request(
+      "GET",
+      `/Fleet_ServiceCenter/Order/${encodeURIComponent(orderId)}`,
+    );
+    const rows = normalizeVendorOrders(data);
+    if (!rows.length) throw new Error(`Vendor repair order ${orderId} not found`);
+    return rows[0];
+  }
+
+  async createVendorOrder(
+    input: CreateVendorOrderInput,
+  ): Promise<VendorRepairOrder> {
+    if (this.isMock) return mockCreateVendorOrder(input);
+
+    const payload = {
+      VendorID: input.vendorId,
+      ShopID: input.shopId,
+      UnitID: input.unitId,
+      Complaint: input.complaint,
+      DueDate: input.dueDate,
+      PONumber: input.poNumber,
+      AuthorizedAmount: input.authorizedAmount,
+      RemitToVendor: input.vendorId,
+      OrderType: "Vendor",
+    };
+    const raw = await this.request(
+      "POST",
+      "/Fleet_ServiceCenter/Order",
+      payload,
+    );
+    const rows = normalizeVendorOrders(raw);
+    if (rows.length) return rows[0];
+    return {
+      orderId: String(
+        (raw as { OrderID?: string; orderId?: string })?.OrderID ??
+          (raw as { orderId?: string })?.orderId ??
+          "UNKNOWN",
+      ),
+      orderNumber: String(
+        (raw as { OrderNumber?: string })?.OrderNumber ?? "UNKNOWN",
+      ),
+      vendorId: input.vendorId,
+      vendorName: input.vendorName ?? input.vendorId,
+      shopId: input.shopId,
+      shopName: input.shopName ?? input.shopId,
+      unitId: input.unitId,
+      unitDescription: input.unitDescription,
+      vin: input.vin,
+      meter: input.meter,
+      status: "Assigned",
+      complaint: input.complaint,
+      assignedAt: new Date().toISOString(),
+      dueDate: input.dueDate,
+      poNumber: input.poNumber,
+      authorizedAmount: input.authorizedAmount,
+      lastUpdatedAt: new Date().toISOString(),
+    };
+  }
+
+  async submitEstimate(input: SubmitEstimateInput): Promise<EstimateResult> {
+    const parsed = SubmitEstimateSchema.parse(input);
+    if (this.isMock) return mockSubmitEstimate(parsed);
+
+    const payload = {
+      OrderID: parsed.orderId,
+      VendorEstimate: parsed.estimateTotal,
+      LaborTotal: parsed.laborTotal,
+      PartsTotal: parsed.partsTotal,
+      TaxTotal: parsed.taxTotal,
+      Notes: parsed.notes,
+      EstimatedCompletionDate: parsed.estimatedCompletionDate,
+      Lines: parsed.lines.map((line, idx) => ({
+        LineNumber: line.lineNumber ?? idx + 1,
+        Description: line.description,
+        LineType: line.lineType,
+        Quantity: line.quantity,
+        UnitPrice: line.unitPrice,
+        VMRSCode: line.vmrsCode,
+        Notes: line.notes,
+      })),
+    };
+
+    try {
+      const raw = await this.request(
+        "POST",
+        "/Fleet_ServiceCenter/Order/VendorEstimate",
+        payload,
+      );
+      return {
+        success: true,
+        mock: false,
+        orderId: parsed.orderId,
+        status: "EstimateSubmitted",
+        message: `Estimate submitted to TMT for order ${parsed.orderId}`,
+        tmtPayload: payload,
+        rawResponse: raw,
+      };
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      const exceeded = message.includes("417") || message.includes("exceeded");
+      return {
+        success: false,
+        mock: false,
+        orderId: parsed.orderId,
+        status: "EstimatePending",
+        message: exceeded
+          ? "The vendor estimate is exceeded."
+          : message,
+        tmtPayload: payload,
+      };
+    }
+  }
+
+  async uploadInvoiceForScanning(
+    input: InvoiceUploadInput,
+  ): Promise<InvoiceScanResult> {
+    const parsed = InvoiceUploadSchema.parse(input);
+    if (this.isMock) return mockUploadInvoice(parsed);
+
+    const payload = {
+      OrderID: parsed.orderId,
+      InvoiceNumber: parsed.invoiceNumber,
+      InvoiceDate: parsed.invoiceDate,
+      InvoiceTotal: parsed.invoiceTotal,
+      FileName: parsed.fileName,
+      ContentType: parsed.contentType,
+      FileContentBase64: parsed.fileContentBase64,
+      Notes: parsed.notes,
+      Target: "VendorInvoiceScanning",
+    };
+
+    const raw = await this.request(
+      "POST",
+      "/Fleet_ServiceCenter/VendorInvoiceScan",
+      payload,
+    );
+    const scanJobId = extractScanJobId(raw) ?? `SCAN-${Date.now()}`;
+    return {
+      success: true,
+      mock: false,
+      orderId: parsed.orderId,
+      scanJobId,
+      status: "InvoiceScanning",
+      scanStatus: "Queued",
+      message: `Invoice sent to TMT vendor invoice scanning (${scanJobId})`,
+      tmtPayload: { ...payload, FileContentBase64: "[omitted]" },
+      rawResponse: raw,
+    };
+  }
+
+  async getDashboard(shopId?: string): Promise<DashboardSummary[]> {
+    if (this.isMock) return mockDashboard(shopId);
+
+    const orders = await this.listVendorOrders({
+      shopId: shopId && shopId !== "ALL" ? shopId : undefined,
+    });
+    return aggregateDashboard(orders, shopId);
   }
 
   private async request(
@@ -257,4 +474,193 @@ function normalizeUnits(data: unknown): TmtUnitSummary[] {
             : undefined,
     };
   }).filter((u) => u.unitId);
+}
+
+function asRows(data: unknown): Record<string, unknown>[] {
+  if (Array.isArray(data)) return data as Record<string, unknown>[];
+  if (data && typeof data === "object") {
+    const obj = data as Record<string, unknown>;
+    for (const key of ["value", "Orders", "orders", "Shops", "shops", "Items"]) {
+      if (Array.isArray(obj[key])) return obj[key] as Record<string, unknown>[];
+    }
+  }
+  if (data && typeof data === "object") return [data as Record<string, unknown>];
+  return [];
+}
+
+function normalizeShops(data: unknown): TmtShop[] {
+  return asRows(data)
+    .map((r) => ({
+      shopId: String(r.ShopID ?? r.shopId ?? r.Id ?? ""),
+      name: String(r.Name ?? r.name ?? r.ShopName ?? r.shopId ?? ""),
+      region:
+        typeof r.Region === "string"
+          ? r.Region
+          : typeof r.region === "string"
+            ? r.region
+            : undefined,
+    }))
+    .filter((s) => s.shopId);
+}
+
+function normalizeVendorOrders(data: unknown): VendorRepairOrder[] {
+  return asRows(data)
+    .map((r) => {
+      const statusRaw = String(r.Status ?? r.status ?? "Assigned");
+      const status = (
+        [
+          "Assigned",
+          "EstimatePending",
+          "EstimateSubmitted",
+          "EstimateApproved",
+          "EstimateRejected",
+          "InProgress",
+          "InvoicePending",
+          "InvoiceSubmitted",
+          "InvoiceScanning",
+          "Closed",
+        ].includes(statusRaw)
+          ? statusRaw
+          : "Assigned"
+      ) as VendorRoStatus;
+
+      return {
+        orderId: String(r.OrderID ?? r.orderId ?? r.Id ?? ""),
+        orderNumber: String(
+          r.OrderNumber ?? r.orderNumber ?? r.OrderID ?? r.orderId ?? "",
+        ),
+        vendorId: String(r.VendorID ?? r.vendorId ?? ""),
+        vendorName: String(r.VendorName ?? r.vendorName ?? r.VendorID ?? ""),
+        shopId: String(r.ShopID ?? r.shopId ?? ""),
+        shopName: String(r.ShopName ?? r.shopName ?? r.ShopID ?? ""),
+        unitId: String(r.UnitID ?? r.unitId ?? ""),
+        unitDescription:
+          typeof r.UnitDescription === "string"
+            ? r.UnitDescription
+            : typeof r.unitDescription === "string"
+              ? r.unitDescription
+              : undefined,
+        vin: typeof r.VIN === "string" ? r.VIN : typeof r.vin === "string" ? r.vin : undefined,
+        meter:
+          typeof r.Meter === "number"
+            ? r.Meter
+            : typeof r.meter === "number"
+              ? r.meter
+              : undefined,
+        status,
+        complaint: String(r.Complaint ?? r.complaint ?? ""),
+        assignedAt: String(
+          r.AssignedAt ?? r.assignedAt ?? r.CreatedAt ?? new Date().toISOString(),
+        ),
+        dueDate:
+          typeof r.DueDate === "string"
+            ? r.DueDate
+            : typeof r.dueDate === "string"
+              ? r.dueDate
+              : undefined,
+        poNumber:
+          typeof r.PONumber === "string"
+            ? r.PONumber
+            : typeof r.poNumber === "string"
+              ? r.poNumber
+              : undefined,
+        authorizedAmount:
+          typeof r.AuthorizedAmount === "number"
+            ? r.AuthorizedAmount
+            : typeof r.authorizedAmount === "number"
+              ? r.authorizedAmount
+              : undefined,
+        vendorEstimate:
+          typeof r.VendorEstimate === "number"
+            ? r.VendorEstimate
+            : typeof r.vendorEstimate === "number"
+              ? r.vendorEstimate
+              : undefined,
+        lastUpdatedAt: String(
+          r.LastUpdatedAt ??
+            r.lastUpdatedAt ??
+            r.ModifiedAt ??
+            new Date().toISOString(),
+        ),
+      } satisfies VendorRepairOrder;
+    })
+    .filter((o) => o.orderId);
+}
+
+function extractScanJobId(raw: unknown): string | undefined {
+  if (!raw || typeof raw !== "object") return undefined;
+  const obj = raw as Record<string, unknown>;
+  for (const key of ["ScanJobID", "scanJobId", "JobID", "Id", "ID"]) {
+    const val = obj[key];
+    if (typeof val === "string" || typeof val === "number") return String(val);
+  }
+  return undefined;
+}
+
+function aggregateDashboard(
+  orders: VendorRepairOrder[],
+  shopId?: string,
+): DashboardSummary[] {
+  const filter = shopId && shopId !== "ALL" ? shopId : undefined;
+  const scoped = filter ? orders.filter((o) => o.shopId === filter) : orders;
+  const shops = new Map<string, { name: string; rows: VendorRepairOrder[] }>();
+  for (const order of scoped) {
+    const entry = shops.get(order.shopId) ?? {
+      name: order.shopName,
+      rows: [],
+    };
+    entry.rows.push(order);
+    shops.set(order.shopId, entry);
+  }
+
+  const out: DashboardSummary[] = [];
+  if (!filter) {
+    out.push(rollup("ALL", "All shops", scoped));
+  }
+  for (const [id, { name, rows }] of shops) {
+    out.push(rollup(id, name, rows));
+  }
+  return out;
+}
+
+function rollup(
+  shopId: string,
+  shopName: string,
+  rows: VendorRepairOrder[],
+): DashboardSummary {
+  const open = rows.filter((o) => o.status !== "Closed");
+  const monthStart = new Date();
+  monthStart.setDate(1);
+  monthStart.setHours(0, 0, 0, 0);
+  return {
+    shopId,
+    shopName,
+    totalOpen: open.length,
+    awaitingEstimate: rows.filter((o) =>
+      ["Assigned", "EstimatePending", "EstimateRejected"].includes(o.status),
+    ).length,
+    awaitingApproval: rows.filter((o) => o.status === "EstimateSubmitted")
+      .length,
+    inProgress: rows.filter((o) =>
+      ["EstimateApproved", "InProgress"].includes(o.status),
+    ).length,
+    awaitingInvoice: rows.filter((o) => o.status === "InvoicePending").length,
+    scanning: rows.filter((o) => o.status === "InvoiceScanning").length,
+    closedThisMonth: rows.filter(
+      (o) =>
+        o.status === "Closed" &&
+        new Date(o.lastUpdatedAt).getTime() >= monthStart.getTime(),
+    ).length,
+    estimateValueOpen: open.reduce(
+      (sum, o) => sum + (o.vendorEstimate ?? o.authorizedAmount ?? 0),
+      0,
+    ),
+    invoiceValuePending: rows
+      .filter((o) =>
+        ["InvoicePending", "InvoiceScanning", "InvoiceSubmitted"].includes(
+          o.status,
+        ),
+      )
+      .reduce((sum, o) => sum + (o.invoiceTotal ?? o.vendorEstimate ?? 0), 0),
+  };
 }
