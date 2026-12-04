@@ -473,11 +473,15 @@ table.data button.linkish {
 }
 
 .toast {
-  margin-top: 1rem;
+  position: sticky;
+  top: calc(var(--header-h) + 0.75rem);
+  z-index: 15;
+  margin: 0 0 1rem;
   padding: 0.85rem 1rem;
   border-radius: var(--radius);
   border: 1px solid var(--border);
   background: var(--surface-2);
+  box-shadow: var(--shadow);
   animation: fade-in 240ms ease both;
 }
 
