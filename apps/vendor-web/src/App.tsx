@@ -1,17 +1,22 @@
-import { useEffect, useMemo, useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import {
+  decideApproval,
   fetchAuthProtocols,
   fetchDashboard,
   fetchHealth,
   fetchMe,
   fetchOrder,
   fetchOrders,
+  fetchPerformance,
   fetchShops,
   fileToBase64,
   loadStoredSession,
   loginVendor,
   logoutVendor,
+  postOrderMessage,
   postVendorOrder,
+  readyForInvoice,
+  startWork,
   submitEstimate,
   uploadInvoice,
 } from "./api";
@@ -21,15 +26,29 @@ import type {
   DashboardSummary,
   EstimateLine,
   HealthStatus,
+  OrderMessage,
+  PortalRole,
   TmtShop,
+  VendorPerformanceRow,
   VendorRepairOrder,
   VendorRoStatus,
   VendorSession,
   View,
 } from "./types";
 
+const WORKFLOW_LABELS = [
+  "Assigned",
+  "Questions",
+  "Estimate",
+  "Awaiting approval",
+  "Approved",
+  "In progress",
+  "Invoice",
+] as const;
+
 const ESTIMATE_ELIGIBLE: VendorRoStatus[] = [
   "Assigned",
+  "QuestionsOpen",
   "EstimatePending",
   "EstimateRejected",
 ];
@@ -40,18 +59,20 @@ const INVOICE_ELIGIBLE: VendorRoStatus[] = [
   "InvoicePending",
 ];
 
-function money(n?: number): string {
+function money(n?: number | null): string {
   if (n == null || Number.isNaN(n)) return "—";
-  return n.toLocaleString(undefined, {
-    style: "currency",
-    currency: "USD",
-  });
+  return n.toLocaleString(undefined, { style: "currency", currency: "USD" });
+}
+
+function formatStatus(status: VendorRoStatus): string {
+  return status.replace(/([a-z])([A-Z])/g, "$1 $2");
 }
 
 function statusBadgeClass(status: VendorRoStatus): string {
   if (status === "Closed" || status === "EstimateApproved") return "badge ok";
   if (status === "EstimateRejected") return "badge err";
   if (
+    status === "QuestionsOpen" ||
     [
       "EstimateSubmitted",
       "InvoiceScanning",
@@ -64,17 +85,155 @@ function statusBadgeClass(status: VendorRoStatus): string {
   return "badge";
 }
 
-function formatStatus(status: VendorRoStatus): string {
-  return status.replace(/([a-z])([A-Z])/g, "$1 $2");
+function workflowStep(status: VendorRoStatus): number {
+  switch (status) {
+    case "Assigned":
+      return 0;
+    case "QuestionsOpen":
+      return 1;
+    case "EstimatePending":
+    case "EstimateRejected":
+      return 2;
+    case "EstimateSubmitted":
+      return 3;
+    case "EstimateApproved":
+      return 4;
+    case "InProgress":
+      return 5;
+    case "InvoicePending":
+    case "InvoiceSubmitted":
+    case "InvoiceScanning":
+      return 6;
+    case "Closed":
+      return 7;
+    default:
+      return 0;
+  }
+}
+
+function sumLaborHours(lines: EstimateLine[]): number {
+  return lines
+    .filter((l) => l.lineType === "Labor")
+    .reduce((s, l) => s + (l.laborHours ?? l.quantity ?? 0), 0);
+}
+
+function pctText(v: number | null): string {
+  if (v == null || Number.isNaN(v)) return "—";
+  const sign = v > 0 ? "+" : "";
+  return `${sign}${v.toFixed(1)}%`;
+}
+
+function pctClass(v: number | null, higherIsBad = true): string {
+  if (v == null || v === 0) return "";
+  if (higherIsBad) return v > 0 ? "perf-neg" : "perf-pos";
+  return v > 0 ? "perf-pos" : "perf-neg";
 }
 
 function emptyLine(): EstimateLine {
-  return {
-    description: "",
-    lineType: "Labor",
-    quantity: 1,
-    unitPrice: 0,
-  };
+  return { description: "", lineType: "Labor", quantity: 1, unitPrice: 0 };
+}
+
+function WorkflowSteps({ status }: { status: VendorRoStatus }) {
+  const active = workflowStep(status);
+  const doneMax = status === "Closed" ? WORKFLOW_LABELS.length : active;
+  return (
+    <ol className="workflow-steps" aria-label="Repair order lifecycle">
+      {WORKFLOW_LABELS.map((label, i) => {
+        const done = i < doneMax || status === "Closed";
+        const isActive = i === active && status !== "Closed";
+        return (
+          <li
+            key={label}
+            className={`workflow-step${isActive ? " active" : ""}${done ? " done" : ""}`}
+          >
+            <span className="workflow-step-num">{i + 1}</span>
+            <span>{label}</span>
+          </li>
+        );
+      })}
+    </ol>
+  );
+}
+
+function MessageThread({
+  messages,
+  role,
+  onPost,
+  busy,
+}: {
+  messages: OrderMessage[];
+  role: PortalRole;
+  onPost: (body: string, kind: "question" | "answer") => void;
+  busy: boolean;
+}) {
+  const [text, setText] = useState("");
+  const sorted = [...(messages ?? [])].sort(
+    (a, b) => new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime(),
+  );
+  return (
+    <div>
+      <div className="message-thread">
+        {sorted.length === 0 ? (
+          <p className="muted">No messages yet.</p>
+        ) : (
+          sorted.map((m) => (
+            <div
+              key={m.messageId}
+              className={`message-bubble ${m.authorRole}`}
+            >
+              <div className="message-meta">
+                <strong>{m.authorName}</strong>
+                <span className="muted">
+                  {m.kind} ·{" "}
+                  {new Date(m.createdAt).toLocaleString(undefined, {
+                    month: "short",
+                    day: "numeric",
+                    hour: "numeric",
+                    minute: "2-digit",
+                  })}
+                </span>
+              </div>
+              <p>{m.body}</p>
+            </div>
+          ))
+        )}
+      </div>
+      <form
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (!text.trim()) return;
+          onPost(text.trim(), role === "vendor" ? "question" : "answer");
+          setText("");
+        }}
+      >
+        <div className="field">
+          <label htmlFor="msg-body">
+            {role === "vendor" ? "Ask a question" : "Answer vendor"}
+          </label>
+          <textarea
+            id="msg-body"
+            rows={2}
+            value={text}
+            onChange={(e) => setText(e.target.value)}
+            placeholder={
+              role === "vendor"
+                ? "Clarify scope, parts, or access…"
+                : "Reply to the vendor…"
+            }
+          />
+        </div>
+        <div className="form-actions">
+          <button
+            type="submit"
+            className="btn btn-primary"
+            disabled={busy || !text.trim()}
+          >
+            {role === "vendor" ? "Send question" : "Send answer"}
+          </button>
+        </div>
+      </form>
+    </div>
+  );
 }
 
 export function App() {
@@ -83,9 +242,7 @@ export function App() {
   );
   const [authReady, setAuthReady] = useState(false);
   const [protocols, setProtocols] = useState<AuthProtocolInfo[]>([]);
-  const [demoVendors, setDemoVendors] = useState<
-    Array<{ vendorId: string; vendorName: string; protocolHints: string[] }>
-  >([]);
+  const [loginPortalRole, setLoginPortalRole] = useState<PortalRole>("vendor");
   const [loginVendorId, setLoginVendorId] = useState("VND-SPEEDCO");
   const [loginPassword, setLoginPassword] = useState("");
   const [loginProtocol, setLoginProtocol] =
@@ -98,6 +255,10 @@ export function App() {
   const [shopId, setShopId] = useState("ALL");
   const [summaries, setSummaries] = useState<DashboardSummary[]>([]);
   const [orders, setOrders] = useState<VendorRepairOrder[]>([]);
+  const [approvalOrders, setApprovalOrders] = useState<VendorRepairOrder[]>(
+    [],
+  );
+  const [performance, setPerformance] = useState<VendorPerformanceRow[]>([]);
   const [selected, setSelected] = useState<VendorRepairOrder | null>(null);
   const [toast, setToast] = useState<{ kind: "ok" | "err"; text: string } | null>(
     null,
@@ -109,6 +270,7 @@ export function App() {
   ]);
   const [estimateNotes, setEstimateNotes] = useState("");
   const [completionDate, setCompletionDate] = useState("");
+  const [formLaborHours, setFormLaborHours] = useState("");
 
   const [invoiceNumber, setInvoiceNumber] = useState("");
   const [invoiceDate, setInvoiceDate] = useState(
@@ -117,25 +279,40 @@ export function App() {
   const [invoiceTotal, setInvoiceTotal] = useState("");
   const [invoiceFile, setInvoiceFile] = useState<File | null>(null);
   const [invoiceNotes, setInvoiceNotes] = useState("");
+  const [actualLaborHours, setActualLaborHours] = useState("");
+
+  const [approvalNotes, setApprovalNotes] = useState("");
 
   const [newComplaint, setNewComplaint] = useState("");
   const [newUnitId, setNewUnitId] = useState("TRK-1042");
   const [newShopId, setNewShopId] = useState("DAL-01");
   const [newAuthAmount, setNewAuthAmount] = useState("1500");
   const [newPo, setNewPo] = useState("");
+  const [newSrtHours, setNewSrtHours] = useState("");
+  const [newSrtSource, setNewSrtSource] = useState("Mitchell 1");
 
-  const headline = useMemo(() => {
-    const all = summaries.find((s) => s.shopId === "ALL") ?? summaries[0];
-    return all;
-  }, [summaries]);
+  const isShop = session?.portalRole === "shop";
+  const headline =
+    summaries.find((s) => s.shopId === "ALL") ?? summaries[0] ?? null;
 
-  async function refresh(selectedShop = shopId) {
-    const [dash, orderList] = await Promise.all([
+  async function refreshLists(selectedShop = shopId) {
+    const [dash, orderList, perf] = await Promise.all([
       fetchDashboard(selectedShop),
       fetchOrders({ shopId: selectedShop }),
+      session?.portalRole === "shop"
+        ? fetchPerformance({ shopId: selectedShop })
+        : Promise.resolve(performance),
     ]);
     setSummaries(dash);
     setOrders(orderList);
+    if (session?.portalRole === "shop") {
+      setPerformance(perf);
+      const pending = await fetchOrders({
+        shopId: selectedShop,
+        status: "EstimateSubmitted",
+      });
+      setApprovalOrders(pending);
+    }
   }
 
   async function loadPortalData() {
@@ -143,7 +320,15 @@ export function App() {
     setHealth(h);
     setShops(shopList);
     if (shopList[0]) setNewShopId(shopList[0].shopId);
-    await refresh("ALL");
+    const me = loadStoredSession();
+    if (me?.portalRole === "shop" && me.shops?.[0]) {
+      setShopId(me.shops[0] === "ALL" ? "ALL" : me.shops[0]);
+    }
+    await refreshLists(
+      me?.portalRole === "shop" && me.shops?.[0] !== "ALL"
+        ? me.shops[0]
+        : shopId,
+    );
   }
 
   useEffect(() => {
@@ -155,12 +340,9 @@ export function App() {
         ]);
         setHealth(h);
         setProtocols(auth.protocols);
-        setDemoVendors(auth.demoVendors);
         const existing = await fetchMe();
         setSession(existing);
-        if (existing) {
-          await loadPortalData();
-        }
+        if (existing) await loadPortalData();
       } catch (err) {
         setToast({
           kind: "err",
@@ -173,6 +355,13 @@ export function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  function onRoleToggle(role: PortalRole) {
+    setLoginPortalRole(role);
+    setLoginVendorId(role === "vendor" ? "VND-SPEEDCO" : "SHOP-ALL");
+    setLoginPassword("");
+    setLoginError(null);
+  }
+
   async function onLogin(e: FormEvent) {
     e.preventDefault();
     setBusy(true);
@@ -182,6 +371,7 @@ export function App() {
         vendorId: loginVendorId.trim(),
         password: loginPassword,
         protocol: loginProtocol,
+        portalRole: loginPortalRole,
       });
       if (!result.success || !result.session) {
         setLoginError(result.message || "Sign-in failed");
@@ -207,6 +397,8 @@ export function App() {
       setOrders([]);
       setSummaries([]);
       setSelected(null);
+      setApprovalOrders([]);
+      setPerformance([]);
       setToast({ kind: "ok", text: "Signed out" });
     } finally {
       setBusy(false);
@@ -217,15 +409,23 @@ export function App() {
     setShopId(next);
     setBusy(true);
     try {
-      await refresh(next);
+      await refreshLists(next);
     } catch (err) {
-      setToast({
-        kind: "err",
-        text: err instanceof Error ? err.message : "Filter failed",
-      });
+      showErr(err);
     } finally {
       setBusy(false);
     }
+  }
+
+  function showErr(err: unknown) {
+    setToast({
+      kind: "err",
+      text: err instanceof Error ? err.message : "Request failed",
+    });
+  }
+
+  function showOk(text: string) {
+    setToast({ kind: "ok", text });
   }
 
   async function openOrder(orderId: string) {
@@ -239,6 +439,11 @@ export function App() {
           : [emptyLine()],
       );
       setEstimateNotes(order.estimateNotes ?? "");
+      setFormLaborHours(
+        order.estimatedLaborHours != null
+          ? String(order.estimatedLaborHours)
+          : "",
+      );
       setInvoiceNumber(order.invoiceNumber ?? "");
       setInvoiceTotal(
         order.invoiceTotal != null
@@ -247,15 +452,21 @@ export function App() {
             ? String(order.vendorEstimate)
             : "",
       );
+      setActualLaborHours(
+        order.actualLaborHours != null ? String(order.actualLaborHours) : "",
+      );
+      setApprovalNotes("");
       setView("detail");
     } catch (err) {
-      setToast({
-        kind: "err",
-        text: err instanceof Error ? err.message : "Order load failed",
-      });
+      showErr(err);
     } finally {
       setBusy(false);
     }
+  }
+
+  async function reloadSelected(orderId: string) {
+    await refreshLists(shopId);
+    await openOrder(orderId);
   }
 
   async function onCreateOrder(e: FormEvent) {
@@ -269,20 +480,16 @@ export function App() {
         complaint: newComplaint,
         poNumber: newPo || undefined,
         authorizedAmount: Number(newAuthAmount) || undefined,
+        standardRepairHours: newSrtHours ? Number(newSrtHours) : undefined,
+        standardRepairSource: newSrtSource || undefined,
       });
-      setToast({
-        kind: "ok",
-        text: `Vendor repair order ${order.orderNumber} posted to TMT`,
-      });
+      showOk(`Vendor repair order ${order.orderNumber} posted to TMT`);
       setNewComplaint("");
       setNewPo("");
-      await refresh(shopId);
-      setView("orders");
+      await refreshLists(shopId);
+      setView(isShop ? "dashboard" : "orders");
     } catch (err) {
-      setToast({
-        kind: "err",
-        text: err instanceof Error ? err.message : "Create failed",
-      });
+      showErr(err);
     } finally {
       setBusy(false);
     }
@@ -296,6 +503,8 @@ export function App() {
     try {
       const lines = estimateLines.filter((l) => l.description.trim());
       if (!lines.length) throw new Error("Add at least one estimate line");
+      const laborH =
+        Number(formLaborHours) || sumLaborHours(lines) || undefined;
       const estimateTotal = lines.reduce(
         (sum, l) => sum + l.quantity * l.unitPrice,
         0,
@@ -315,6 +524,7 @@ export function App() {
         laborTotal,
         partsTotal,
         taxTotal,
+        estimatedLaborHours: laborH,
         notes: estimateNotes || undefined,
         lines,
         estimatedCompletionDate: completionDate || undefined,
@@ -324,15 +534,9 @@ export function App() {
         kind: result.success ? "ok" : "err",
         text: result.message,
       });
-      if (result.success) {
-        await refresh(shopId);
-        await openOrder(selected.orderId);
-      }
+      if (result.success) await reloadSelected(selected.orderId);
     } catch (err) {
-      setToast({
-        kind: "err",
-        text: err instanceof Error ? err.message : "Estimate failed",
-      });
+      showErr(err);
     } finally {
       setBusy(false);
     }
@@ -349,6 +553,9 @@ export function App() {
         invoiceNumber,
         invoiceDate,
         invoiceTotal: Number(invoiceTotal),
+        actualLaborHours: actualLaborHours
+          ? Number(actualLaborHours)
+          : undefined,
         fileName: invoiceFile.name,
         fileContentBase64,
         contentType: invoiceFile.type || "application/pdf",
@@ -363,14 +570,73 @@ export function App() {
       });
       if (result.success) {
         setInvoiceFile(null);
-        await refresh(shopId);
-        await openOrder(selected.orderId);
+        await reloadSelected(selected.orderId);
       }
     } catch (err) {
-      setToast({
-        kind: "err",
-        text: err instanceof Error ? err.message : "Invoice upload failed",
+      showErr(err);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function onPostMessage(body: string, kind: "question" | "answer") {
+    if (!selected) return;
+    setBusy(true);
+    try {
+      const res = await postOrderMessage(selected.orderId, { body, kind });
+      setSelected(res.order);
+      showOk(kind === "question" ? "Question sent" : "Answer posted");
+      await refreshLists(shopId);
+    } catch (err) {
+      showErr(err);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function onStartWork() {
+    if (!selected) return;
+    setBusy(true);
+    try {
+      const res = await startWork(selected.orderId);
+      setSelected(res.order);
+      showOk("Work started");
+      await refreshLists(shopId);
+    } catch (err) {
+      showErr(err);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function onReadyInvoice() {
+    if (!selected) return;
+    setBusy(true);
+    try {
+      const res = await readyForInvoice(selected.orderId);
+      setSelected(res.order);
+      showOk("Marked ready for invoice");
+      await refreshLists(shopId);
+    } catch (err) {
+      showErr(err);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function onDecide(decision: "approve" | "reject") {
+    if (!selected) return;
+    setBusy(true);
+    try {
+      const res = await decideApproval(selected.orderId, {
+        decision,
+        notes: approvalNotes || undefined,
       });
+      setToast({ kind: res.success ? "ok" : "err", text: res.message });
+      setSelected(res.order);
+      await refreshLists(shopId);
+    } catch (err) {
+      showErr(err);
     } finally {
       setBusy(false);
     }
@@ -380,6 +646,445 @@ export function App() {
     (sum, l) => sum + (Number(l.quantity) || 0) * (Number(l.unitPrice) || 0),
     0,
   );
+  const laborHoursPreview =
+    Number(formLaborHours) || sumLaborHours(estimateLines);
+
+  function srtCompare(hours: number | undefined, srt?: number) {
+    if (srt == null || hours == null) return null;
+    return ((hours - srt) / srt) * 100;
+  }
+
+  function renderOrderDetail() {
+    if (!selected) return null;
+    const srt = selected.standardRepairHours;
+    const estLabor = selected.estimatedLaborHours ?? laborHoursPreview;
+    const srtVar = srtCompare(estLabor, srt);
+
+    return (
+      <div className="stack">
+        <section className="panel">
+          <h2>{selected.orderNumber}</h2>
+          <p className="lead">{selected.complaint}</p>
+          <WorkflowSteps status={selected.status} />
+          {selected.status === "EstimateSubmitted" && (
+            <p className="banner-warn">
+              Awaiting shop approval — invoice upload unlocks after approval.
+            </p>
+          )}
+          {selected.approvalStatus === "Approved" && selected.approvedBy && (
+            <p className="banner-ok">
+              Approved by {selected.approvedBy}
+              {selected.approvalNotes ? ` — ${selected.approvalNotes}` : ""}
+            </p>
+          )}
+          <div className="detail-grid">
+            <dl className="kv">
+              <dt>Status</dt>
+              <dd>
+                <span className={statusBadgeClass(selected.status)}>
+                  {formatStatus(selected.status)}
+                </span>
+              </dd>
+              <dt>Shop</dt>
+              <dd>
+                {selected.shopName} ({selected.shopId})
+              </dd>
+              <dt>Unit</dt>
+              <dd>
+                {selected.unitId}
+                {selected.unitDescription
+                  ? ` — ${selected.unitDescription}`
+                  : ""}
+              </dd>
+              <dt>Vendor</dt>
+              <dd>
+                {selected.vendorName} ({selected.vendorId})
+              </dd>
+              <dt>SRT (std hours)</dt>
+              <dd>
+                {srt != null ? `${srt} h` : "—"}
+                {selected.standardRepairSource && (
+                  <span className="muted"> · {selected.standardRepairSource}</span>
+                )}
+              </dd>
+              <dt>Est. labor hrs</dt>
+              <dd>
+                {estLabor != null ? `${estLabor} h` : "—"}
+                {srtVar != null && (
+                  <span
+                    className={
+                      srtVar > 0 ? "perf-neg" : srtVar < 0 ? "perf-pos" : ""
+                    }
+                  >
+                    {" "}
+                    ({srtVar > 0 ? "+" : ""}
+                    {srtVar.toFixed(1)}% vs SRT)
+                  </span>
+                )}
+              </dd>
+            </dl>
+            <dl className="kv">
+              <dt>Authorized</dt>
+              <dd>{money(selected.authorizedAmount)}</dd>
+              <dt>Estimate</dt>
+              <dd>{money(selected.vendorEstimate)}</dd>
+              <dt>Invoice</dt>
+              <dd>
+                {selected.invoiceNumber
+                  ? `${selected.invoiceNumber} · ${money(selected.invoiceTotal)}`
+                  : "—"}
+              </dd>
+              <dt>Actual labor</dt>
+              <dd>
+                {selected.actualLaborHours != null
+                  ? `${selected.actualLaborHours} h`
+                  : "—"}
+              </dd>
+              <dt>Scan job</dt>
+              <dd>
+                {selected.invoiceScanJobId
+                  ? `${selected.invoiceScanJobId} (${selected.invoiceScanStatus ?? "—"})`
+                  : "—"}
+              </dd>
+            </dl>
+          </div>
+          <div className="form-actions">
+            <button
+              type="button"
+              className="btn btn-ghost"
+              onClick={() =>
+                setView(isShop ? "approvals" : "orders")
+              }
+            >
+              Back
+            </button>
+            {!isShop && selected.status === "EstimateApproved" && (
+              <button
+                type="button"
+                className="btn btn-primary"
+                disabled={busy}
+                onClick={() => void onStartWork()}
+              >
+                Start work
+              </button>
+            )}
+            {!isShop && selected.status === "InProgress" && (
+              <button
+                type="button"
+                className="btn btn-accent"
+                disabled={busy}
+                onClick={() => void onReadyInvoice()}
+              >
+                Mark ready for invoice
+              </button>
+            )}
+          </div>
+        </section>
+
+        <section className="panel">
+          <h2>Questions &amp; answers</h2>
+          <MessageThread
+            messages={selected.messages ?? []}
+            role={isShop ? "shop" : "vendor"}
+            onPost={(body, kind) => void onPostMessage(body, kind)}
+            busy={busy}
+          />
+        </section>
+
+        {isShop && selected.status === "EstimateSubmitted" && (
+          <section className="panel">
+            <h2>Estimate approval</h2>
+            <p className="lead">
+              Total {money(selected.vendorEstimate)} vs authorized{" "}
+              {money(selected.authorizedAmount)}.
+            </p>
+            <div className="field">
+              <label htmlFor="approval-notes">Notes</label>
+              <textarea
+                id="approval-notes"
+                rows={2}
+                value={approvalNotes}
+                onChange={(e) => setApprovalNotes(e.target.value)}
+              />
+            </div>
+            <div className="form-actions">
+              <button
+                type="button"
+                className="btn btn-primary"
+                disabled={busy}
+                onClick={() => void onDecide("approve")}
+              >
+                Approve estimate
+              </button>
+              <button
+                type="button"
+                className="btn btn-ghost"
+                disabled={busy}
+                onClick={() => void onDecide("reject")}
+              >
+                Reject
+              </button>
+            </div>
+          </section>
+        )}
+
+        {!isShop && ESTIMATE_ELIGIBLE.includes(selected.status) && (
+          <section className="panel">
+            <h2>Submit repair estimate</h2>
+            <form onSubmit={onSubmitEstimate}>
+              <div className="line-editor">
+                {estimateLines.map((line, idx) => (
+                  <div className="line-row" key={idx}>
+                    <div className="field">
+                      <label>Description</label>
+                      <input
+                        value={line.description}
+                        onChange={(e) =>
+                          setEstimateLines((prev) =>
+                            prev.map((l, i) =>
+                              i === idx
+                                ? { ...l, description: e.target.value }
+                                : l,
+                            ),
+                          )
+                        }
+                        required
+                      />
+                    </div>
+                    <div className="field">
+                      <label>Type</label>
+                      <select
+                        value={line.lineType}
+                        onChange={(e) =>
+                          setEstimateLines((prev) =>
+                            prev.map((l, i) =>
+                              i === idx
+                                ? {
+                                    ...l,
+                                    lineType: e.target
+                                      .value as EstimateLine["lineType"],
+                                  }
+                                : l,
+                            ),
+                          )
+                        }
+                      >
+                        <option>Labor</option>
+                        <option>Parts</option>
+                        <option>Misc</option>
+                        <option>Core</option>
+                        <option>Tax</option>
+                      </select>
+                    </div>
+                    <div className="field">
+                      <label>{line.lineType === "Labor" ? "Hours" : "Qty"}</label>
+                      <input
+                        type="number"
+                        min="0"
+                        step="0.1"
+                        value={
+                          line.lineType === "Labor"
+                            ? (line.laborHours ?? line.quantity)
+                            : line.quantity
+                        }
+                        onChange={(e) => {
+                          const v = Number(e.target.value);
+                          setEstimateLines((prev) =>
+                            prev.map((l, i) =>
+                              i === idx
+                                ? l.lineType === "Labor"
+                                  ? { ...l, laborHours: v, quantity: v }
+                                  : { ...l, quantity: v }
+                                : l,
+                            ),
+                          );
+                        }}
+                      />
+                    </div>
+                    <div className="field">
+                      <label>Unit price</label>
+                      <input
+                        type="number"
+                        min="0"
+                        step="0.01"
+                        value={line.unitPrice}
+                        onChange={(e) =>
+                          setEstimateLines((prev) =>
+                            prev.map((l, i) =>
+                              i === idx
+                                ? { ...l, unitPrice: Number(e.target.value) }
+                                : l,
+                            ),
+                          )
+                        }
+                      />
+                    </div>
+                    <button
+                      type="button"
+                      className="btn btn-ghost"
+                      onClick={() =>
+                        setEstimateLines((prev) =>
+                          prev.length === 1
+                            ? [emptyLine()]
+                            : prev.filter((_, i) => i !== idx),
+                        )
+                      }
+                    >
+                      Remove
+                    </button>
+                  </div>
+                ))}
+              </div>
+              <div className="form-actions">
+                <button
+                  type="button"
+                  className="btn btn-ghost"
+                  onClick={() =>
+                    setEstimateLines((prev) => [...prev, emptyLine()])
+                  }
+                >
+                  Add line
+                </button>
+              </div>
+              <div className="toolbar" style={{ marginTop: "1rem" }}>
+                <div className="field" style={{ minWidth: "8rem" }}>
+                  <label htmlFor="labor-hrs">Total labor hours</label>
+                  <input
+                    id="labor-hrs"
+                    type="number"
+                    step="0.1"
+                    value={formLaborHours}
+                    onChange={(e) => setFormLaborHours(e.target.value)}
+                    placeholder={String(laborHoursPreview || "")}
+                  />
+                </div>
+                <div className="field" style={{ minWidth: "12rem" }}>
+                  <label htmlFor="completion">Est. completion</label>
+                  <input
+                    id="completion"
+                    type="date"
+                    value={completionDate}
+                    onChange={(e) => setCompletionDate(e.target.value)}
+                  />
+                </div>
+                <div className="field" style={{ flex: 1 }}>
+                  <label htmlFor="est-notes">Notes</label>
+                  <input
+                    id="est-notes"
+                    value={estimateNotes}
+                    onChange={(e) => setEstimateNotes(e.target.value)}
+                  />
+                </div>
+              </div>
+              <p style={{ margin: "0.85rem 0 0", fontWeight: 700 }}>
+                Estimate total: {money(estimateTotal)}
+                {selected.authorizedAmount != null && (
+                  <span className="muted">
+                    {" "}
+                    · authorized {money(selected.authorizedAmount)}
+                  </span>
+                )}
+                {srt != null && (
+                  <span className="muted">
+                    {" "}
+                    · labor {laborHoursPreview}h vs SRT {srt}h
+                  </span>
+                )}
+              </p>
+              <div className="form-actions">
+                <button
+                  type="submit"
+                  className="btn btn-accent"
+                  disabled={busy}
+                >
+                  Submit estimate to TMT
+                </button>
+              </div>
+            </form>
+          </section>
+        )}
+
+        {!isShop && INVOICE_ELIGIBLE.includes(selected.status) && (
+          <section className="panel">
+            <h2>Upload final invoice</h2>
+            <form onSubmit={onUploadInvoice}>
+              <div className="toolbar">
+                <div className="field" style={{ minWidth: "10rem" }}>
+                  <label htmlFor="inv-no">Invoice #</label>
+                  <input
+                    id="inv-no"
+                    value={invoiceNumber}
+                    onChange={(e) => setInvoiceNumber(e.target.value)}
+                    required
+                  />
+                </div>
+                <div className="field" style={{ minWidth: "10rem" }}>
+                  <label htmlFor="inv-date">Invoice date</label>
+                  <input
+                    id="inv-date"
+                    type="date"
+                    value={invoiceDate}
+                    onChange={(e) => setInvoiceDate(e.target.value)}
+                    required
+                  />
+                </div>
+                <div className="field" style={{ minWidth: "9rem" }}>
+                  <label htmlFor="inv-total">Invoice total</label>
+                  <input
+                    id="inv-total"
+                    type="number"
+                    min="0"
+                    step="0.01"
+                    value={invoiceTotal}
+                    onChange={(e) => setInvoiceTotal(e.target.value)}
+                    required
+                  />
+                </div>
+                <div className="field" style={{ minWidth: "8rem" }}>
+                  <label htmlFor="actual-labor">Actual labor hrs</label>
+                  <input
+                    id="actual-labor"
+                    type="number"
+                    step="0.1"
+                    value={actualLaborHours}
+                    onChange={(e) => setActualLaborHours(e.target.value)}
+                    placeholder="Optional"
+                  />
+                </div>
+              </div>
+              <div className="field" style={{ marginTop: "0.75rem" }}>
+                <label htmlFor="inv-file">Invoice file (PDF or image)</label>
+                <input
+                  id="inv-file"
+                  type="file"
+                  accept=".pdf,image/png,image/jpeg"
+                  onChange={(e) => setInvoiceFile(e.target.files?.[0] ?? null)}
+                  required
+                />
+              </div>
+              <div className="field" style={{ marginTop: "0.75rem" }}>
+                <label htmlFor="inv-notes">Notes</label>
+                <input
+                  id="inv-notes"
+                  value={invoiceNotes}
+                  onChange={(e) => setInvoiceNotes(e.target.value)}
+                />
+              </div>
+              <div className="form-actions">
+                <button
+                  type="submit"
+                  className="btn btn-primary"
+                  disabled={busy || !invoiceFile}
+                >
+                  Send to TMT invoice scanning
+                </button>
+              </div>
+            </form>
+          </section>
+        )}
+      </div>
+    );
+  }
 
   if (!authReady) {
     return (
@@ -387,13 +1092,11 @@ export function App() {
         <header className="topbar">
           <div className="brand-lockup">
             <p className="brand-wordmark">Trimble</p>
-            <span className="brand-product">
-              Vendor Portal · TMT Fleet Maintenance
-            </span>
+            <span className="brand-product">Vendor Portal · TMT Fleet Maintenance</span>
           </div>
         </header>
         <main className="shell">
-          <p className="muted">Checking vendor credentials…</p>
+          <p className="muted">Checking credentials…</p>
         </main>
       </div>
     );
@@ -405,9 +1108,7 @@ export function App() {
         <header className="topbar">
           <div className="brand-lockup">
             <p className="brand-wordmark">Trimble</p>
-            <span className="brand-product">
-              Vendor Portal · TMT Fleet Maintenance
-            </span>
+            <span className="brand-product">Vendor Portal · TMT Fleet Maintenance</span>
           </div>
           <div className="topbar-meta">
             <span className="status-chip">
@@ -418,23 +1119,31 @@ export function App() {
             </span>
           </div>
         </header>
-
         <main className="shell login-shell">
           <section className="hero">
-            <h1>Vendor sign-in</h1>
+            <h1>Sign in</h1>
             <p>
-              Vendors must authenticate with the password assigned in TMT Vendor
-              Master, or an alternate portal security protocol configured by the
-              fleet.
+              Vendor workspace for assigned repair orders, or shop portal for
+              approvals and vendor performance.
             </p>
           </section>
-
           <section className="panel login-panel">
-            <h2>Secure access</h2>
-            <p className="lead">
-              Choose a protocol, enter your TMT Vendor ID, and the credential
-              issued for that protocol.
-            </p>
+            <div className="role-toggle" role="group" aria-label="Portal role">
+              <button
+                type="button"
+                className={loginPortalRole === "vendor" ? "active" : ""}
+                onClick={() => onRoleToggle("vendor")}
+              >
+                Vendor workspace
+              </button>
+              <button
+                type="button"
+                className={loginPortalRole === "shop" ? "active" : ""}
+                onClick={() => onRoleToggle("shop")}
+              >
+                Shop portal
+              </button>
+            </div>
             <form onSubmit={onLogin}>
               <div className="field" style={{ marginBottom: "0.85rem" }}>
                 <label htmlFor="auth-protocol">Security protocol</label>
@@ -451,12 +1160,11 @@ export function App() {
                     </option>
                   ))}
                 </select>
-                <p className="muted" style={{ margin: "0.35rem 0 0" }}>
-                  {protocols.find((p) => p.id === loginProtocol)?.description}
-                </p>
               </div>
               <div className="field" style={{ marginBottom: "0.85rem" }}>
-                <label htmlFor="vendor-id">TMT Vendor ID</label>
+                <label htmlFor="vendor-id">
+                  {loginPortalRole === "shop" ? "Shop account ID" : "TMT Vendor ID"}
+                </label>
                 <input
                   id="vendor-id"
                   value={loginVendorId}
@@ -466,13 +1174,7 @@ export function App() {
                 />
               </div>
               <div className="field" style={{ marginBottom: "0.85rem" }}>
-                <label htmlFor="vendor-secret">
-                  {loginProtocol === "portalToken"
-                    ? "Portal security token"
-                    : loginProtocol === "oidc"
-                      ? "SSO handoff code"
-                      : "TMT vendor password"}
-                </label>
+                <label htmlFor="vendor-secret">Password</label>
                 <input
                   id="vendor-secret"
                   type="password"
@@ -493,35 +1195,74 @@ export function App() {
                 </button>
               </div>
             </form>
-            {demoVendors.length > 0 && (
-              <div className="demo-creds">
-                <h3>Demo credentials (mock TMT)</h3>
-                <ul>
-                  {demoVendors.map((v) => (
-                    <li key={v.vendorId}>
-                      <strong>{v.vendorId}</strong> — {v.vendorName}
-                      <div className="muted">
-                        Password: <code>TmtVendor!42</code> (SpeedCo) or{" "}
-                        <code>FleetNet#19</code> · Token:{" "}
-                        <code>PORTAL-SPEEDCO-DEMO</code> /{" "}
-                        <code>PORTAL-FLEETNET-DEMO</code>
-                      </div>
-                    </li>
-                  ))}
-                </ul>
-              </div>
-            )}
+            <div className="demo-creds">
+              <h3>Demo credentials</h3>
+              <ul>
+                <li>
+                  <strong>Vendor:</strong> <code>VND-SPEEDCO</code> /{" "}
+                  <code>TmtVendor!42</code>
+                </li>
+                <li>
+                  <strong>Shop:</strong> <code>SHOP-ALL</code> or{" "}
+                  <code>SHOP-DAL01</code> / <code>ShopPortal!42</code>
+                </li>
+              </ul>
+            </div>
           </section>
         </main>
-
         <footer className="footer">
-          Trimble is a trademark of Trimble Inc. The globe and triangle mark is
-          not reproduced. Interface for TMT Fleet Maintenance Integration
-          Toolkit.
+          Trimble is a trademark of Trimble Inc. Interface for TMT Fleet Maintenance
+          Integration Toolkit.
         </footer>
       </div>
     );
   }
+
+  const vendorTabs = (
+    <>
+      <button
+        type="button"
+        className={`nav-tab ${view === "dashboard" ? "active" : ""}`}
+        onClick={() => setView("dashboard")}
+      >
+        My work
+      </button>
+      <button
+        type="button"
+        className={`nav-tab ${view === "orders" ? "active" : ""}`}
+        onClick={() => setView("orders")}
+      >
+        Repair orders
+      </button>
+    </>
+  );
+
+  const shopTabs = (
+    <>
+      <button
+        type="button"
+        className={`nav-tab ${view === "dashboard" ? "active" : ""}`}
+        onClick={() => setView("dashboard")}
+      >
+        Operations
+      </button>
+      <button
+        type="button"
+        className={`nav-tab ${view === "approvals" ? "active" : ""}`}
+        onClick={() => setView("approvals")}
+      >
+        Approvals
+        {approvalOrders.length > 0 ? ` (${approvalOrders.length})` : ""}
+      </button>
+      <button
+        type="button"
+        className={`nav-tab ${view === "performance" ? "active" : ""}`}
+        onClick={() => setView("performance")}
+      >
+        Vendor performance
+      </button>
+    </>
+  );
 
   return (
     <div className="app">
@@ -529,7 +1270,7 @@ export function App() {
         <div className="brand-lockup">
           <p className="brand-wordmark">Trimble</p>
           <span className="brand-product">
-            Vendor Portal · TMT Fleet Maintenance
+            {isShop ? "Shop Portal" : "Vendor Portal"} · TMT Fleet Maintenance
           </span>
         </div>
         <div className="topbar-meta">
@@ -553,33 +1294,20 @@ export function App() {
 
       <main className="shell">
         <section className="hero">
-          <h1>Vendor information portal</h1>
+          <h1>{isShop ? "Shop operations" : "My work"}</h1>
           <p>
-            Signed in as {session.vendorName}. Receive assigned vendor repair
-            orders from TMT, submit estimates, and upload final invoices into TMT
-            vendor invoice scanning — filtered by shop.
+            {isShop
+              ? "Monitor vendor repair orders, approve estimates, and review vendor performance."
+              : "Work assigned vendor repair orders through questions, estimates, and invoicing."}
           </p>
         </section>
 
         <nav className="nav-tabs" aria-label="Portal sections">
-          <button
-            type="button"
-            className={`nav-tab ${view === "dashboard" ? "active" : ""}`}
-            onClick={() => setView("dashboard")}
-          >
-            Dashboard
-          </button>
-          <button
-            type="button"
-            className={`nav-tab ${view === "orders" ? "active" : ""}`}
-            onClick={() => setView("orders")}
-          >
-            Repair orders
-          </button>
-          {selected && (
+          {isShop ? shopTabs : vendorTabs}
+          {selected && view === "detail" && (
             <button
               type="button"
-              className={`nav-tab ${view === "detail" ? "active" : ""}`}
+              className="nav-tab active"
               onClick={() => setView("detail")}
             >
               {selected.orderNumber}
@@ -608,7 +1336,7 @@ export function App() {
             type="button"
             className="btn btn-ghost"
             disabled={busy}
-            onClick={() => void refresh(shopId)}
+            onClick={() => void refreshLists(shopId)}
           >
             Refresh
           </button>
@@ -622,52 +1350,47 @@ export function App() {
               <div className="metric">
                 <div className="label">Open orders</div>
                 <div className="value">{headline?.totalOpen ?? 0}</div>
-                <div className="hint">{headline?.shopName ?? "All shops"}</div>
               </div>
               <div className="metric accent">
-                <div className="label">Awaiting estimate</div>
-                <div className="value">{headline?.awaitingEstimate ?? 0}</div>
-                <div className="hint">Assigned / pending / rejected</div>
+                <div className="label">
+                  {isShop ? "Questions open" : "Awaiting estimate"}
+                </div>
+                <div className="value">
+                  {isShop
+                    ? (headline?.questionsOpen ?? 0)
+                    : (headline?.awaitingEstimate ?? 0)}
+                </div>
               </div>
               <div className="metric">
-                <div className="label">In progress</div>
-                <div className="value">{headline?.inProgress ?? 0}</div>
-                <div className="hint">
-                  Approval queue: {headline?.awaitingApproval ?? 0}
-                </div>
+                <div className="label">Awaiting approval</div>
+                <div className="value">{headline?.awaitingApproval ?? 0}</div>
               </div>
               <div className="metric accent">
-                <div className="label">Invoice pipeline</div>
+                <div className="label">In progress / invoice</div>
                 <div className="value">
-                  {(headline?.awaitingInvoice ?? 0) + (headline?.scanning ?? 0)}
+                  {(headline?.inProgress ?? 0) +
+                    (headline?.awaitingInvoice ?? 0)}
                 </div>
-                <div className="hint">
-                  Scanning: {headline?.scanning ?? 0} ·{" "}
-                  {money(headline?.invoiceValuePending)}
-                </div>
+                <div className="hint">Scanning: {headline?.scanning ?? 0}</div>
               </div>
             </div>
-
             <section className="panel">
-              <h2>Shop performance</h2>
-              <p className="lead">
-                Filter the portal by TMT shop to focus workload and open value.
-              </p>
+              <h2>{isShop ? "Workload by shop" : "Workflow snapshot"}</h2>
               <div className="table-wrap">
                 <table className="data">
                   <thead>
                     <tr>
                       <th>Shop</th>
                       <th>Open</th>
+                      <th>Questions</th>
                       <th>Estimates due</th>
+                      <th>Awaiting approval</th>
                       <th>In progress</th>
-                      <th>Invoice / scan</th>
-                      <th>Open value</th>
                     </tr>
                   </thead>
                   <tbody>
                     {summaries
-                      .filter((s) => s.shopId !== "ALL" || shopId === "ALL")
+                      .filter((s) => s.shopId !== "ALL")
                       .map((s) => (
                         <tr key={s.shopId}>
                           <td>
@@ -680,107 +1403,114 @@ export function App() {
                             </button>
                           </td>
                           <td>{s.totalOpen}</td>
+                          <td>{s.questionsOpen}</td>
                           <td>{s.awaitingEstimate}</td>
+                          <td>{s.awaitingApproval}</td>
                           <td>{s.inProgress}</td>
-                          <td>
-                            {s.awaitingInvoice}/{s.scanning}
-                          </td>
-                          <td>{money(s.estimateValueOpen)}</td>
                         </tr>
                       ))}
                   </tbody>
                 </table>
               </div>
             </section>
-
-            <section className="panel">
-              <h2>Post vendor repair order</h2>
-              <p className="lead">
-                Create a TMT vendor RO and assign it to the service provider.
-              </p>
-              <form onSubmit={onCreateOrder}>
-                <div
-                  className="toolbar"
-                  style={{ alignItems: "end", marginBottom: "0.75rem" }}
-                >
-                  <div className="field" style={{ minWidth: "11rem" }}>
-                    <label htmlFor="new-shop">Shop</label>
-                    <select
-                      id="new-shop"
-                      value={newShopId}
-                      onChange={(e) => setNewShopId(e.target.value)}
-                    >
-                      {shops.map((s) => (
-                        <option key={s.shopId} value={s.shopId}>
-                          {s.name}
-                        </option>
-                      ))}
-                    </select>
+            {isShop && (
+              <section className="panel">
+                <h2>Post vendor repair order</h2>
+                <form onSubmit={onCreateOrder}>
+                  <div className="toolbar" style={{ alignItems: "end" }}>
+                    <div className="field" style={{ minWidth: "11rem" }}>
+                      <label htmlFor="new-shop">Shop</label>
+                      <select
+                        id="new-shop"
+                        value={newShopId}
+                        onChange={(e) => setNewShopId(e.target.value)}
+                      >
+                        {shops.map((s) => (
+                          <option key={s.shopId} value={s.shopId}>
+                            {s.name}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                    <div className="field" style={{ minWidth: "9rem" }}>
+                      <label htmlFor="new-unit">Unit</label>
+                      <input
+                        id="new-unit"
+                        value={newUnitId}
+                        onChange={(e) => setNewUnitId(e.target.value)}
+                        required
+                      />
+                    </div>
+                    <div className="field" style={{ minWidth: "7rem" }}>
+                      <label htmlFor="new-srt">SRT hours</label>
+                      <input
+                        id="new-srt"
+                        type="number"
+                        step="0.1"
+                        value={newSrtHours}
+                        onChange={(e) => setNewSrtHours(e.target.value)}
+                        placeholder="Optional"
+                      />
+                    </div>
+                    <div className="field" style={{ minWidth: "9rem" }}>
+                      <label htmlFor="new-srt-src">SRT source</label>
+                      <input
+                        id="new-srt-src"
+                        value={newSrtSource}
+                        onChange={(e) => setNewSrtSource(e.target.value)}
+                      />
+                    </div>
+                    <div className="field" style={{ minWidth: "8rem" }}>
+                      <label htmlFor="new-auth">Authorized $</label>
+                      <input
+                        id="new-auth"
+                        type="number"
+                        min="0"
+                        step="0.01"
+                        value={newAuthAmount}
+                        onChange={(e) => setNewAuthAmount(e.target.value)}
+                      />
+                    </div>
+                    <div className="field" style={{ minWidth: "8rem" }}>
+                      <label htmlFor="new-po">PO</label>
+                      <input
+                        id="new-po"
+                        value={newPo}
+                        onChange={(e) => setNewPo(e.target.value)}
+                        placeholder="Optional"
+                      />
+                    </div>
                   </div>
-                  <div className="field" style={{ minWidth: "9rem" }}>
-                    <label htmlFor="new-unit">Unit</label>
-                    <input
-                      id="new-unit"
-                      value={newUnitId}
-                      onChange={(e) => setNewUnitId(e.target.value)}
+                  <div className="field" style={{ marginTop: "0.75rem" }}>
+                    <label htmlFor="new-complaint">Complaint</label>
+                    <textarea
+                      id="new-complaint"
+                      rows={3}
+                      value={newComplaint}
+                      onChange={(e) => setNewComplaint(e.target.value)}
                       required
                     />
                   </div>
-                  <div className="field" style={{ minWidth: "8rem" }}>
-                    <label htmlFor="new-auth">Authorized $</label>
-                    <input
-                      id="new-auth"
-                      type="number"
-                      min="0"
-                      step="0.01"
-                      value={newAuthAmount}
-                      onChange={(e) => setNewAuthAmount(e.target.value)}
-                    />
+                  <div className="form-actions">
+                    <button
+                      type="submit"
+                      className="btn btn-primary"
+                      disabled={busy || !newComplaint.trim()}
+                    >
+                      Post to TMT
+                    </button>
                   </div>
-                  <div className="field" style={{ minWidth: "8rem" }}>
-                    <label htmlFor="new-po">PO</label>
-                    <input
-                      id="new-po"
-                      value={newPo}
-                      onChange={(e) => setNewPo(e.target.value)}
-                      placeholder="Optional"
-                    />
-                  </div>
-                </div>
-                <div className="field">
-                  <label htmlFor="new-complaint">Complaint / work request</label>
-                  <textarea
-                    id="new-complaint"
-                    rows={3}
-                    value={newComplaint}
-                    onChange={(e) => setNewComplaint(e.target.value)}
-                    required
-                    placeholder="Describe the assigned repair for the vendor"
-                  />
-                </div>
-                <div className="form-actions">
-                  <button
-                    type="submit"
-                    className="btn btn-primary"
-                    disabled={busy || !newComplaint.trim()}
-                  >
-                    Post to TMT
-                  </button>
-                </div>
-              </form>
-            </section>
+                </form>
+              </section>
+            )}
           </div>
         )}
 
-        {view === "orders" && (
+        {view === "orders" && !isShop && (
           <section className="panel">
-            <h2>Vendor repair orders</h2>
-            <p className="lead">
-              Orders assigned to the vendor from TMT Fleet Maintenance
-              {shopId !== "ALL" ? ` · filtered to ${shopId}` : ""}.
-            </p>
+            <h2>Repair orders</h2>
             {orders.length === 0 ? (
-              <p className="empty">No orders for this shop filter.</p>
+              <p className="empty">No orders for this filter.</p>
             ) : (
               <div className="table-wrap">
                 <table className="data">
@@ -788,11 +1518,9 @@ export function App() {
                     <tr>
                       <th>Order</th>
                       <th>Shop</th>
-                      <th>Unit</th>
                       <th>Status</th>
                       <th>Authorized</th>
                       <th>Estimate</th>
-                      <th>Updated</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -806,21 +1534,8 @@ export function App() {
                           >
                             {o.orderNumber}
                           </button>
-                          <div className="muted" style={{ fontSize: "0.85rem" }}>
-                            {o.complaint.slice(0, 64)}
-                            {o.complaint.length > 64 ? "…" : ""}
-                          </div>
                         </td>
-                        <td>
-                          {o.shopName}
-                          <div className="muted">{o.shopId}</div>
-                        </td>
-                        <td>
-                          {o.unitId}
-                          {o.unitDescription && (
-                            <div className="muted">{o.unitDescription}</div>
-                          )}
-                        </td>
+                        <td>{o.shopName}</td>
                         <td>
                           <span className={statusBadgeClass(o.status)}>
                             {formatStatus(o.status)}
@@ -828,14 +1543,6 @@ export function App() {
                         </td>
                         <td>{money(o.authorizedAmount)}</td>
                         <td>{money(o.vendorEstimate)}</td>
-                        <td>
-                          {new Date(o.lastUpdatedAt).toLocaleString(undefined, {
-                            month: "short",
-                            day: "numeric",
-                            hour: "numeric",
-                            minute: "2-digit",
-                          })}
-                        </td>
                       </tr>
                     ))}
                   </tbody>
@@ -845,327 +1552,115 @@ export function App() {
           </section>
         )}
 
-        {view === "detail" && selected && (
-          <div className="stack">
-            <section className="panel">
-              <h2>{selected.orderNumber}</h2>
-              <p className="lead">{selected.complaint}</p>
-              <div className="detail-grid">
-                <dl className="kv">
-                  <dt>Status</dt>
-                  <dd>
-                    <span className={statusBadgeClass(selected.status)}>
-                      {formatStatus(selected.status)}
-                    </span>
-                  </dd>
-                  <dt>Shop</dt>
-                  <dd>
-                    {selected.shopName} ({selected.shopId})
-                  </dd>
-                  <dt>Unit</dt>
-                  <dd>
-                    {selected.unitId}
-                    {selected.unitDescription
-                      ? ` — ${selected.unitDescription}`
-                      : ""}
-                  </dd>
-                  <dt>Vendor</dt>
-                  <dd>
-                    {selected.vendorName} ({selected.vendorId})
-                  </dd>
-                  <dt>PO</dt>
-                  <dd>{selected.poNumber ?? "—"}</dd>
-                </dl>
-                <dl className="kv">
-                  <dt>Authorized</dt>
-                  <dd>{money(selected.authorizedAmount)}</dd>
-                  <dt>Estimate</dt>
-                  <dd>{money(selected.vendorEstimate)}</dd>
-                  <dt>Invoice</dt>
-                  <dd>
-                    {selected.invoiceNumber
-                      ? `${selected.invoiceNumber} · ${money(selected.invoiceTotal)}`
-                      : "—"}
-                  </dd>
-                  <dt>Scan job</dt>
-                  <dd>
-                    {selected.invoiceScanJobId
-                      ? `${selected.invoiceScanJobId} (${selected.invoiceScanStatus ?? "—"})`
-                      : "—"}
-                  </dd>
-                  <dt>Due</dt>
-                  <dd>{selected.dueDate ?? "—"}</dd>
-                </dl>
-              </div>
-              <div className="form-actions">
-                <button
-                  type="button"
-                  className="btn btn-ghost"
-                  onClick={() => setView("orders")}
-                >
-                  Back to orders
-                </button>
-              </div>
-            </section>
-
-            {ESTIMATE_ELIGIBLE.includes(selected.status) && (
-              <section className="panel">
-                <h2>Submit repair estimate</h2>
-                <p className="lead">
-                  Process the estimate and post Vendor Estimate to TMT. Totals
-                  above the authorized amount are rejected (HTTP 417).
-                </p>
-                <form onSubmit={onSubmitEstimate}>
-                  <div className="line-editor">
-                    {estimateLines.map((line, idx) => (
-                      <div className="line-row" key={idx}>
-                        <div className="field">
-                          <label>Description</label>
-                          <input
-                            value={line.description}
-                            onChange={(e) =>
-                              setEstimateLines((prev) =>
-                                prev.map((l, i) =>
-                                  i === idx
-                                    ? { ...l, description: e.target.value }
-                                    : l,
-                                ),
-                              )
-                            }
-                            required
-                          />
-                        </div>
-                        <div className="field">
-                          <label>Type</label>
-                          <select
-                            value={line.lineType}
-                            onChange={(e) =>
-                              setEstimateLines((prev) =>
-                                prev.map((l, i) =>
-                                  i === idx
-                                    ? {
-                                        ...l,
-                                        lineType: e.target
-                                          .value as EstimateLine["lineType"],
-                                      }
-                                    : l,
-                                ),
-                              )
-                            }
+        {view === "approvals" && isShop && (
+          <section className="panel">
+            <h2>Estimate approvals</h2>
+            {approvalOrders.length === 0 ? (
+              <p className="empty">No estimates awaiting approval.</p>
+            ) : (
+              <div className="table-wrap">
+                <table className="data">
+                  <thead>
+                    <tr>
+                      <th>Order</th>
+                      <th>Vendor</th>
+                      <th>Estimate</th>
+                      <th>Labor hrs</th>
+                      <th>SRT</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {approvalOrders.map((o) => (
+                      <tr key={o.orderId}>
+                        <td>
+                          <button
+                            type="button"
+                            className="linkish"
+                            onClick={() => void openOrder(o.orderId)}
                           >
-                            <option>Labor</option>
-                            <option>Parts</option>
-                            <option>Misc</option>
-                            <option>Core</option>
-                            <option>Tax</option>
-                          </select>
-                        </div>
-                        <div className="field">
-                          <label>Qty</label>
-                          <input
-                            type="number"
-                            min="0"
-                            step="0.1"
-                            value={line.quantity}
-                            onChange={(e) =>
-                              setEstimateLines((prev) =>
-                                prev.map((l, i) =>
-                                  i === idx
-                                    ? {
-                                        ...l,
-                                        quantity: Number(e.target.value),
-                                      }
-                                    : l,
-                                ),
-                              )
-                            }
-                          />
-                        </div>
-                        <div className="field">
-                          <label>Unit price</label>
-                          <input
-                            type="number"
-                            min="0"
-                            step="0.01"
-                            value={line.unitPrice}
-                            onChange={(e) =>
-                              setEstimateLines((prev) =>
-                                prev.map((l, i) =>
-                                  i === idx
-                                    ? {
-                                        ...l,
-                                        unitPrice: Number(e.target.value),
-                                      }
-                                    : l,
-                                ),
-                              )
-                            }
-                          />
-                        </div>
-                        <button
-                          type="button"
-                          className="btn btn-ghost"
-                          onClick={() =>
-                            setEstimateLines((prev) =>
-                              prev.length === 1
-                                ? [emptyLine()]
-                                : prev.filter((_, i) => i !== idx),
-                            )
-                          }
-                        >
-                          Remove
-                        </button>
-                      </div>
+                            {o.orderNumber}
+                          </button>
+                        </td>
+                        <td>{o.vendorName}</td>
+                        <td>{money(o.vendorEstimate)}</td>
+                        <td>{o.estimatedLaborHours ?? "—"}</td>
+                        <td>{o.standardRepairHours ?? "—"}</td>
+                      </tr>
                     ))}
-                  </div>
-                  <div className="form-actions">
-                    <button
-                      type="button"
-                      className="btn btn-ghost"
-                      onClick={() =>
-                        setEstimateLines((prev) => [...prev, emptyLine()])
-                      }
-                    >
-                      Add line
-                    </button>
-                  </div>
-                  <div
-                    className="toolbar"
-                    style={{ marginTop: "1rem", marginBottom: 0 }}
-                  >
-                    <div className="field" style={{ minWidth: "12rem" }}>
-                      <label htmlFor="completion">Est. completion</label>
-                      <input
-                        id="completion"
-                        type="date"
-                        value={completionDate}
-                        onChange={(e) => setCompletionDate(e.target.value)}
-                      />
-                    </div>
-                    <div className="field" style={{ flex: 1 }}>
-                      <label htmlFor="est-notes">Notes</label>
-                      <input
-                        id="est-notes"
-                        value={estimateNotes}
-                        onChange={(e) => setEstimateNotes(e.target.value)}
-                      />
-                    </div>
-                  </div>
-                  <p style={{ margin: "0.85rem 0 0", fontWeight: 700 }}>
-                    Estimate total: {money(estimateTotal)}
-                    {selected.authorizedAmount != null && (
-                      <span className="muted">
-                        {" "}
-                        · authorized {money(selected.authorizedAmount)}
-                      </span>
-                    )}
-                  </p>
-                  <div className="form-actions">
-                    <button
-                      type="submit"
-                      className="btn btn-accent"
-                      disabled={busy}
-                    >
-                      Submit estimate to TMT
-                    </button>
-                  </div>
-                </form>
-              </section>
+                  </tbody>
+                </table>
+              </div>
             )}
-
-            {INVOICE_ELIGIBLE.includes(selected.status) && (
-              <section className="panel">
-                <h2>Upload final invoice</h2>
-                <p className="lead">
-                  Send the vendor invoice PDF into TMT vendor invoice scanning
-                  for AI extraction onto the repair order.
-                </p>
-                <form onSubmit={onUploadInvoice}>
-                  <div className="toolbar">
-                    <div className="field" style={{ minWidth: "10rem" }}>
-                      <label htmlFor="inv-no">Invoice #</label>
-                      <input
-                        id="inv-no"
-                        value={invoiceNumber}
-                        onChange={(e) => setInvoiceNumber(e.target.value)}
-                        required
-                      />
-                    </div>
-                    <div className="field" style={{ minWidth: "10rem" }}>
-                      <label htmlFor="inv-date">Invoice date</label>
-                      <input
-                        id="inv-date"
-                        type="date"
-                        value={invoiceDate}
-                        onChange={(e) => setInvoiceDate(e.target.value)}
-                        required
-                      />
-                    </div>
-                    <div className="field" style={{ minWidth: "9rem" }}>
-                      <label htmlFor="inv-total">Invoice total</label>
-                      <input
-                        id="inv-total"
-                        type="number"
-                        min="0"
-                        step="0.01"
-                        value={invoiceTotal}
-                        onChange={(e) => setInvoiceTotal(e.target.value)}
-                        required
-                      />
-                    </div>
-                  </div>
-                  <div className="field" style={{ marginTop: "0.75rem" }}>
-                    <label htmlFor="inv-file">Invoice file (PDF or image)</label>
-                    <input
-                      id="inv-file"
-                      type="file"
-                      accept=".pdf,image/png,image/jpeg"
-                      onChange={(e) =>
-                        setInvoiceFile(e.target.files?.[0] ?? null)
-                      }
-                      required
-                    />
-                  </div>
-                  <div className="field" style={{ marginTop: "0.75rem" }}>
-                    <label htmlFor="inv-notes">Notes</label>
-                    <input
-                      id="inv-notes"
-                      value={invoiceNotes}
-                      onChange={(e) => setInvoiceNotes(e.target.value)}
-                    />
-                  </div>
-                  <div className="form-actions">
-                    <button
-                      type="submit"
-                      className="btn btn-primary"
-                      disabled={busy || !invoiceFile}
-                    >
-                      Send to TMT invoice scanning
-                    </button>
-                  </div>
-                </form>
-              </section>
-            )}
-
-            {!ESTIMATE_ELIGIBLE.includes(selected.status) &&
-              !INVOICE_ELIGIBLE.includes(selected.status) && (
-                <section className="panel">
-                  <h2>No action required</h2>
-                  <p className="lead">
-                    This order is in{" "}
-                    <strong>{formatStatus(selected.status)}</strong>. Estimate
-                    and invoice actions unlock when TMT moves the RO into an
-                    actionable status.
-                  </p>
-                </section>
-              )}
-          </div>
+          </section>
         )}
+
+        {view === "performance" && isShop && (
+          <section className="panel">
+            <h2>Vendor performance</h2>
+            <p className="lead">
+              Variance compares invoice to estimate; labor % columns compare
+              estimated or actual hours to standard repair time (SRT). On-time %
+              reflects completed orders vs due date.
+            </p>
+            <div className="table-wrap">
+              <table className="data">
+                <thead>
+                  <tr>
+                    <th>Vendor</th>
+                    <th>Closed</th>
+                    <th>Est. vs inv. %</th>
+                    <th>Est. labor vs SRT %</th>
+                    <th>Actual vs SRT %</th>
+                    <th>On-time %</th>
+                    <th>Questions</th>
+                    <th>Avg approval hrs</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {performance.map((r) => (
+                    <tr key={`${r.vendorId}-${r.shopId}`}>
+                      <td>{r.vendorName}</td>
+                      <td>{r.ordersClosed}</td>
+                      <td>
+                        <span className={pctClass(r.estimateVariancePct)}>
+                          {pctText(r.estimateVariancePct)}
+                        </span>
+                      </td>
+                      <td>
+                        <span className={pctClass(r.estimateVsSrtPct)}>
+                          {pctText(r.estimateVsSrtPct)}
+                        </span>
+                      </td>
+                      <td>
+                        <span className={pctClass(r.srtVariancePct)}>
+                          {pctText(r.srtVariancePct)}
+                        </span>
+                      </td>
+                      <td>
+                        {r.onTimeCompletionPct != null
+                          ? `${r.onTimeCompletionPct.toFixed(0)}%`
+                          : "—"}
+                      </td>
+                      <td>{r.questionsAsked}</td>
+                      <td>
+                        {r.avgApprovalHours != null
+                          ? r.avgApprovalHours.toFixed(1)
+                          : "—"}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </section>
+        )}
+
+        {view === "detail" && renderOrderDetail()}
       </main>
 
       <footer className="footer">
-        Trimble is a trademark of Trimble Inc. The globe and triangle mark is not
-        reproduced. Interface for TMT Fleet Maintenance Integration Toolkit.
+        Trimble is a trademark of Trimble Inc. Interface for TMT Fleet Maintenance
+        Integration Toolkit.
       </footer>
     </div>
   );

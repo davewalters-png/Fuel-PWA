@@ -652,3 +652,160 @@ table.data button.linkish {
     transition: none !important;
   }
 }
+
+/* Vendor portal workflow, messaging, performance */
+.role-toggle {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0.5rem;
+  margin-bottom: 1.1rem;
+  padding: 0.35rem;
+  border-radius: var(--radius);
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+}
+
+.role-toggle button {
+  border: 1px solid transparent;
+  border-radius: var(--radius);
+  padding: 0.65rem 0.75rem;
+  font-weight: 600;
+  background: transparent;
+  color: var(--muted);
+}
+
+.role-toggle button.active {
+  background: var(--surface);
+  border-color: var(--trimble-blue);
+  color: var(--trimble-blue-dark);
+  box-shadow: 0 2px 8px rgba(0, 99, 163, 0.12);
+}
+
+.workflow-steps {
+  list-style: none;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.45rem;
+  margin: 0 0 1rem;
+  padding: 0;
+}
+
+.workflow-step {
+  flex: 1 1 7rem;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  padding: 0.5rem 0.6rem;
+  border-radius: var(--radius);
+  border: 1px dashed var(--border);
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: var(--muted);
+  background: var(--surface-2);
+}
+
+.workflow-step-num {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 1.35rem;
+  height: 1.35rem;
+  border-radius: 50%;
+  font-size: 0.72rem;
+  background: var(--border);
+  color: var(--trimble-gray);
+}
+
+.workflow-step.done {
+  border-style: solid;
+  border-color: #9fbf8c;
+  background: var(--green-pale);
+  color: var(--ok);
+}
+
+.workflow-step.done .workflow-step-num {
+  background: var(--ok);
+  color: #fff;
+}
+
+.workflow-step.active {
+  border-color: var(--trimble-blue);
+  background: var(--blue-pale);
+  color: var(--trimble-blue-dark);
+}
+
+.workflow-step.active .workflow-step-num {
+  background: var(--trimble-blue);
+  color: #fff;
+}
+
+.message-thread {
+  display: grid;
+  gap: 0.65rem;
+  max-height: 18rem;
+  overflow-y: auto;
+  margin-bottom: 1rem;
+  padding: 0.35rem 0;
+}
+
+.message-bubble {
+  max-width: 92%;
+  padding: 0.65rem 0.85rem;
+  border-radius: var(--radius);
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+}
+
+.message-bubble p {
+  margin: 0.35rem 0 0;
+  line-height: 1.4;
+}
+
+.message-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem 0.65rem;
+  align-items: baseline;
+  font-size: 0.85rem;
+}
+
+.message-bubble.vendor {
+  margin-right: auto;
+  border-left: 3px solid var(--trimble-yellow);
+}
+
+.message-bubble.shop {
+  margin-left: auto;
+  border-left: 3px solid var(--trimble-blue);
+}
+
+.perf-pos {
+  color: var(--ok);
+  font-weight: 600;
+}
+
+.perf-neg {
+  color: var(--err);
+  font-weight: 600;
+}
+
+.banner-warn,
+.banner-ok {
+  margin: 0 0 0.85rem;
+  padding: 0.65rem 0.85rem;
+  border-radius: var(--radius);
+  font-size: 0.92rem;
+}
+
+.banner-warn {
+  background: var(--yellow-pale);
+  border: 1px solid #e8c98a;
+  color: var(--warn);
+}
+
+.banner-ok {
+  background: var(--green-pale);
+  border: 1px solid #9fbf8c;
+  color: var(--ok);
+}
