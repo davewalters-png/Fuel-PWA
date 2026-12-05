@@ -321,14 +321,14 @@ export function App() {
     setShops(shopList);
     if (shopList[0]) setNewShopId(shopList[0].shopId);
     const me = loadStoredSession();
-    if (me?.portalRole === "shop" && me.shops?.[0]) {
-      setShopId(me.shops[0] === "ALL" ? "ALL" : me.shops[0]);
+    let nextShop = shopId;
+    if (me?.portalRole === "shop") {
+      // Multi-shop accounts (e.g. SHOP-ALL) default to All shops; single-shop accounts pin to that shop.
+      nextShop =
+        me.shops && me.shops.length === 1 ? me.shops[0] : "ALL";
+      setShopId(nextShop);
     }
-    await refreshLists(
-      me?.portalRole === "shop" && me.shops?.[0] !== "ALL"
-        ? me.shops[0]
-        : shopId,
-    );
+    await refreshLists(nextShop);
   }
 
   useEffect(() => {
