@@ -21,7 +21,18 @@ Professionally Trimble Modus–branded web portal for outside vendors interfacin
 | Upload final invoice → TMT scanning | `POST /api/orders/:id/invoice` → `POST /Fleet_ServiceCenter/VendorInvoiceScan` |
 | Dashboard filtered by TMT shop | `GET /api/dashboard?shopId=` |
 
-See [`downloads/VENDOR-PORTAL-CAPABILITIES.md`](downloads/VENDOR-PORTAL-CAPABILITIES.md) and the illustrated walkthrough [`downloads/Trimble-Vendor-Portal-Walkthrough.pdf`](downloads/Trimble-Vendor-Portal-Walkthrough.pdf).
+See [`downloads/VENDOR-PORTAL-CAPABILITIES.md`](downloads/VENDOR-PORTAL-CAPABILITIES.md), the illustrated walkthrough [`downloads/Trimble-Vendor-Portal-Walkthrough.pdf`](downloads/Trimble-Vendor-Portal-Walkthrough.pdf), and the narrated demo video [`downloads/Trimble-Vendor-Portal-Walkthrough.mp4`](downloads/Trimble-Vendor-Portal-Walkthrough.mp4) (~1:52, with MP3 narration track).
+
+Rebuild the narrated video:
+
+```bash
+export PATH="$HOME/.local/bin:$PATH"
+edge-tts --voice en-US-ChristopherNeural --rate="-5%" \
+  --file demo/narration-vendor-portal.txt \
+  --write-media demo/out/Trimble-Vendor-Portal-Walkthrough.mp3 \
+  --write-subtitles demo/out/Trimble-Vendor-Portal-Walkthrough.vtt
+python3 demo/build_vendor_portal_video.py
+```
 
 ### Security protocols
 

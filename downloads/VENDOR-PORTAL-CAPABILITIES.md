@@ -35,3 +35,4 @@ npm run dev:vendor
 
 - UI http://127.0.0.1:5174 · API http://127.0.0.1:8790  
 - Walkthrough PDF: `downloads/Trimble-Vendor-Portal-Walkthrough.pdf`
+- Narrated demo video: `downloads/Trimble-Vendor-Portal-Walkthrough.mp4` (~1:52) + MP3 track
