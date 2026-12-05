@@ -4,7 +4,9 @@ import type {
   DashboardSummary,
   EstimateLine,
   HealthStatus,
+  PortalRole,
   TmtShop,
+  VendorPerformanceRow,
   VendorRepairOrder,
   VendorSession,
 } from "./types";
@@ -15,7 +17,9 @@ export function loadStoredSession(): VendorSession | null {
   try {
     const raw = sessionStorage.getItem(SESSION_KEY);
     if (!raw) return null;
-    return JSON.parse(raw) as VendorSession;
+    const session = JSON.parse(raw) as VendorSession;
+    if (!session.portalRole) session.portalRole = "vendor";
+    return session;
   } catch {
     return null;
   }
@@ -31,9 +35,7 @@ export function storeSession(session: VendorSession | null): void {
 
 function authHeaders(extra?: HeadersInit): HeadersInit {
   const session = loadStoredSession();
-  const headers: Record<string, string> = {
-    Accept: "application/json",
-  };
+  const headers: Record<string, string> = { Accept: "application/json" };
   if (extra) {
     const e = new Headers(extra);
     e.forEach((value, key) => {
@@ -50,13 +52,10 @@ async function json<T>(res: Response): Promise<T> {
   if (!res.ok) {
     let detail = res.statusText;
     try {
-      const body = (await res.json()) as {
-        error?: string;
-        message?: string;
-      };
+      const body = (await res.json()) as { error?: string; message?: string };
       detail = body.error ?? body.message ?? detail;
     } catch {
-      // keep status text
+      // keep
     }
     throw new Error(detail);
   }
@@ -72,6 +71,7 @@ export async function fetchAuthProtocols(): Promise<{
   demoVendors: Array<{
     vendorId: string;
     vendorName: string;
+    portalRole?: PortalRole;
     protocolHints: string[];
   }>;
   mock: boolean;
@@ -83,6 +83,7 @@ export async function loginVendor(body: {
   vendorId: string;
   password: string;
   protocol: AuthProtocol;
+  portalRole: PortalRole;
 }): Promise<{ success: boolean; message: string; session?: VendorSession }> {
   const data = await json<{
     success: boolean;
@@ -100,8 +101,7 @@ export async function loginVendor(body: {
 }
 
 export async function fetchMe(): Promise<VendorSession | null> {
-  const session = loadStoredSession();
-  if (!session) return null;
+  if (!loadStoredSession()) return null;
   try {
     const data = await json<{ session: VendorSession }>(
       await fetch("/api/auth/me", { headers: authHeaders() }),
@@ -135,10 +135,12 @@ export async function fetchShops(): Promise<TmtShop[]> {
 export async function fetchOrders(params?: {
   shopId?: string;
   status?: string;
+  vendorId?: string;
 }): Promise<VendorRepairOrder[]> {
   const qs = new URLSearchParams();
   if (params?.shopId && params.shopId !== "ALL") qs.set("shopId", params.shopId);
   if (params?.status) qs.set("status", params.status);
+  if (params?.vendorId) qs.set("vendorId", params.vendorId);
   const path = qs.toString() ? `/api/orders?${qs}` : "/api/orders";
   const data = await json<{ orders: VendorRepairOrder[] }>(
     await fetch(path, { headers: authHeaders() }),
@@ -163,6 +165,10 @@ export async function postVendorOrder(body: {
   dueDate?: string;
   poNumber?: string;
   authorizedAmount?: number;
+  vendorId?: string;
+  vendorName?: string;
+  standardRepairHours?: number;
+  standardRepairSource?: string;
 }): Promise<VendorRepairOrder> {
   const data = await json<{ order: VendorRepairOrder }>(
     await fetch("/api/orders", {
@@ -181,6 +187,7 @@ export async function submitEstimate(
     laborTotal?: number;
     partsTotal?: number;
     taxTotal?: number;
+    estimatedLaborHours?: number;
     notes?: string;
     lines: EstimateLine[];
     estimatedCompletionDate?: string;
@@ -195,12 +202,64 @@ export async function submitEstimate(
   );
 }
 
+export async function postOrderMessage(
+  orderId: string,
+  body: { body: string; kind?: "question" | "answer" | "note" },
+) {
+  return json<{
+    message: unknown;
+    order: VendorRepairOrder;
+  }>(
+    await fetch(`/api/orders/${encodeURIComponent(orderId)}/messages`, {
+      method: "POST",
+      headers: authHeaders({ "Content-Type": "application/json" }),
+      body: JSON.stringify(body),
+    }),
+  );
+}
+
+export async function decideApproval(
+  orderId: string,
+  body: { decision: "approve" | "reject"; notes?: string },
+) {
+  return json<{
+    success: boolean;
+    message: string;
+    order: VendorRepairOrder;
+  }>(
+    await fetch(`/api/orders/${encodeURIComponent(orderId)}/approval`, {
+      method: "POST",
+      headers: authHeaders({ "Content-Type": "application/json" }),
+      body: JSON.stringify(body),
+    }),
+  );
+}
+
+export async function startWork(orderId: string) {
+  return json<{ order: VendorRepairOrder }>(
+    await fetch(`/api/orders/${encodeURIComponent(orderId)}/start-work`, {
+      method: "POST",
+      headers: authHeaders(),
+    }),
+  );
+}
+
+export async function readyForInvoice(orderId: string) {
+  return json<{ order: VendorRepairOrder }>(
+    await fetch(
+      `/api/orders/${encodeURIComponent(orderId)}/ready-for-invoice`,
+      { method: "POST", headers: authHeaders() },
+    ),
+  );
+}
+
 export async function uploadInvoice(
   orderId: string,
   body: {
     invoiceNumber: string;
     invoiceDate: string;
     invoiceTotal: number;
+    actualLaborHours?: number;
     fileName: string;
     fileContentBase64: string;
     contentType: string;
@@ -229,15 +288,29 @@ export async function fetchDashboard(
   return data.summaries;
 }
 
+export async function fetchPerformance(params?: {
+  shopId?: string;
+  vendorId?: string;
+}): Promise<VendorPerformanceRow[]> {
+  const qs = new URLSearchParams();
+  if (params?.shopId && params.shopId !== "ALL") qs.set("shopId", params.shopId);
+  if (params?.vendorId) qs.set("vendorId", params.vendorId);
+  const path = qs.toString() ? `/api/performance?${qs}` : "/api/performance";
+  const data = await json<{ rows: VendorPerformanceRow[] }>(
+    await fetch(path, { headers: authHeaders() }),
+  );
+  return data.rows;
+}
+
 export function fileToBase64(file: File): Promise<string> {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
     reader.onload = () => {
       const result = String(reader.result ?? "");
-      const base64 = result.includes(",") ? result.split(",")[1] : result;
-      resolve(base64);
+      resolve(result.includes(",") ? result.split(",")[1] : result);
     };
-    reader.onerror = () => reject(reader.error ?? new Error("File read failed"));
+    reader.onerror = () =>
+      reject(reader.error ?? new Error("File read failed"));
     reader.readAsDataURL(file);
   });
 }

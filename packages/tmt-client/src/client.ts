@@ -14,26 +14,37 @@ import {
   type TmtUnitSummary,
 } from "./types.js";
 import {
+  ApprovalDecisionSchema,
   InvoiceUploadSchema,
+  OrderMessageSchema,
   SubmitEstimateSchema,
+  type ApprovalDecisionInput,
   type CreateVendorOrderInput,
   type DashboardSummary,
   type EstimateResult,
   type InvoiceScanResult,
   type InvoiceUploadInput,
+  type OrderMessage,
+  type OrderMessageInput,
   type SubmitEstimateInput,
   type TmtShop,
+  type VendorPerformanceRow,
   type VendorRepairOrder,
   type VendorRoStatus,
 } from "./vendor-types.js";
 import {
+  mockApproveEstimate,
   mockCreateVendorOrder,
   mockDashboard,
   mockGetVendorOrder,
   mockListShops,
   mockListVendorOrders,
+  mockMarkInvoicePending,
+  mockPostMessage,
+  mockStartWork,
   mockSubmitEstimate,
   mockUploadInvoice,
+  mockVendorPerformance,
 } from "./vendor-mock-store.js";
 import {
   VendorLoginSchema,
@@ -427,6 +438,97 @@ export class TmtClient {
     return aggregateDashboard(orders, shopId);
   }
 
+  async postOrderMessage(
+    input: OrderMessageInput & {
+      authorRole: "vendor" | "shop";
+      authorName: string;
+    },
+  ): Promise<OrderMessage> {
+    const parsed = OrderMessageSchema.parse(input);
+    if (this.isMock) {
+      return mockPostMessage({ ...parsed, ...input });
+    }
+    const raw = await this.request(
+      "POST",
+      `/Fleet_ServiceCenter/Order/${encodeURIComponent(parsed.orderId)}/Message`,
+      {
+        Kind: parsed.kind,
+        Body: parsed.body,
+        AuthorRole: input.authorRole,
+        AuthorName: input.authorName,
+      },
+    );
+    const obj = (raw ?? {}) as Record<string, unknown>;
+    return {
+      messageId: String(obj.MessageID ?? obj.messageId ?? `MSG-${Date.now()}`),
+      orderId: parsed.orderId,
+      kind: parsed.kind,
+      authorRole: input.authorRole,
+      authorName: input.authorName,
+      body: parsed.body,
+      createdAt: new Date().toISOString(),
+    };
+  }
+
+  async decideEstimateApproval(input: ApprovalDecisionInput): Promise<{
+    success: boolean;
+    order: VendorRepairOrder;
+    message: string;
+  }> {
+    const parsed = ApprovalDecisionSchema.parse(input);
+    if (this.isMock) return mockApproveEstimate(parsed);
+    await this.request(
+      "POST",
+      `/Fleet_ServiceCenter/Order/${encodeURIComponent(parsed.orderId)}/VendorEstimateApproval`,
+      {
+        Decision: parsed.decision,
+        Notes: parsed.notes,
+        ApprovedBy: parsed.approvedBy,
+      },
+    );
+    const order = await this.getVendorOrder(parsed.orderId);
+    return {
+      success: true,
+      order,
+      message:
+        parsed.decision === "approve"
+          ? `${order.orderNumber} approved`
+          : `${order.orderNumber} rejected`,
+    };
+  }
+
+  async startVendorWork(orderId: string): Promise<VendorRepairOrder> {
+    if (this.isMock) return mockStartWork(orderId);
+    await this.request(
+      "POST",
+      `/Fleet_ServiceCenter/Order/${encodeURIComponent(orderId)}/StartWork`,
+      {},
+    );
+    return this.getVendorOrder(orderId);
+  }
+
+  async markReadyForInvoice(orderId: string): Promise<VendorRepairOrder> {
+    if (this.isMock) return mockMarkInvoicePending(orderId);
+    await this.request(
+      "POST",
+      `/Fleet_ServiceCenter/Order/${encodeURIComponent(orderId)}/ReadyForInvoice`,
+      {},
+    );
+    return this.getVendorOrder(orderId);
+  }
+
+  async getVendorPerformance(filters?: {
+    shopId?: string;
+    vendorId?: string;
+  }): Promise<VendorPerformanceRow[]> {
+    if (this.isMock) return mockVendorPerformance(filters);
+    const data = await this.request(
+      "GET",
+      `/Fleet_ServiceCenter/VendorPerformance?shopId=${encodeURIComponent(filters?.shopId ?? "ALL")}`,
+    );
+    return Array.isArray(data) ? (data as VendorPerformanceRow[]) : [];
+  }
+
   private async request(
     method: string,
     path: string,
@@ -612,6 +714,7 @@ function normalizeVendorOrders(data: unknown): VendorRepairOrder[] {
       const status = (
         [
           "Assigned",
+          "QuestionsOpen",
           "EstimatePending",
           "EstimateSubmitted",
           "EstimateApproved",
@@ -739,10 +842,18 @@ function rollup(
     shopName,
     totalOpen: open.length,
     awaitingEstimate: rows.filter((o) =>
-      ["Assigned", "EstimatePending", "EstimateRejected"].includes(o.status),
+      [
+        "Assigned",
+        "EstimatePending",
+        "EstimateRejected",
+        "QuestionsOpen",
+      ].includes(o.status),
     ).length,
     awaitingApproval: rows.filter((o) => o.status === "EstimateSubmitted")
       .length,
+    questionsOpen: rows.filter(
+      (o) => o.status === "QuestionsOpen" || (o.openQuestionCount ?? 0) > 0,
+    ).length,
     inProgress: rows.filter((o) =>
       ["EstimateApproved", "InProgress"].includes(o.status),
     ).length,

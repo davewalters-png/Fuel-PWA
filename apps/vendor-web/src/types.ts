@@ -1,5 +1,6 @@
 export type VendorRoStatus =
   | "Assigned"
+  | "QuestionsOpen"
   | "EstimatePending"
   | "EstimateSubmitted"
   | "EstimateApproved"
@@ -22,8 +23,19 @@ export interface EstimateLine {
   lineType: "Labor" | "Parts" | "Misc" | "Core" | "Tax";
   quantity: number;
   unitPrice: number;
+  laborHours?: number;
   vmrsCode?: string;
   notes?: string;
+}
+
+export interface OrderMessage {
+  messageId: string;
+  orderId: string;
+  kind: "question" | "answer" | "note";
+  authorRole: "vendor" | "shop";
+  authorName: string;
+  body: string;
+  createdAt: string;
 }
 
 export interface VendorRepairOrder {
@@ -43,15 +55,26 @@ export interface VendorRepairOrder {
   dueDate?: string;
   poNumber?: string;
   authorizedAmount?: number;
+  standardRepairHours?: number;
+  standardRepairSource?: string;
   vendorEstimate?: number;
+  estimatedLaborHours?: number;
   estimateSubmittedAt?: string;
   estimateLines?: EstimateLine[];
   estimateNotes?: string;
+  approvalStatus?: "Pending" | "Approved" | "Rejected";
+  approvedAt?: string;
+  approvedBy?: string;
+  approvalNotes?: string;
+  workStartedAt?: string;
   invoiceNumber?: string;
   invoiceTotal?: number;
+  actualLaborHours?: number;
   invoiceSubmittedAt?: string;
   invoiceScanJobId?: string;
   invoiceScanStatus?: "Queued" | "Processing" | "Completed" | "Failed";
+  messages?: OrderMessage[];
+  openQuestionCount?: number;
   lastUpdatedAt: string;
 }
 
@@ -61,12 +84,33 @@ export interface DashboardSummary {
   totalOpen: number;
   awaitingEstimate: number;
   awaitingApproval: number;
+  questionsOpen: number;
   inProgress: number;
   awaitingInvoice: number;
   scanning: number;
   closedThisMonth: number;
   estimateValueOpen: number;
   invoiceValuePending: number;
+}
+
+export interface VendorPerformanceRow {
+  vendorId: string;
+  vendorName: string;
+  shopId: string | "ALL";
+  shopName: string;
+  ordersClosed: number;
+  ordersOpen: number;
+  avgEstimateAmount: number;
+  avgInvoiceAmount: number;
+  estimateVariancePct: number | null;
+  avgEstimatedLaborHours: number | null;
+  avgActualLaborHours: number | null;
+  avgStandardRepairHours: number | null;
+  srtVariancePct: number | null;
+  estimateVsSrtPct: number | null;
+  onTimeCompletionPct: number | null;
+  questionsAsked: number;
+  avgApprovalHours: number | null;
 }
 
 export interface HealthStatus {
@@ -77,6 +121,7 @@ export interface HealthStatus {
 }
 
 export type AuthProtocol = "tmtPassword" | "portalToken" | "oidc";
+export type PortalRole = "vendor" | "shop";
 
 export interface AuthProtocolInfo {
   id: AuthProtocol;
@@ -89,8 +134,14 @@ export interface VendorSession {
   vendorId: string;
   vendorName: string;
   protocol: AuthProtocol;
+  portalRole: PortalRole;
   shops: string[];
   expiresAt: string;
 }
 
-export type View = "dashboard" | "orders" | "detail";
+export type View =
+  | "dashboard"
+  | "orders"
+  | "detail"
+  | "performance"
+  | "approvals";

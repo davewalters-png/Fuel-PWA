@@ -3,6 +3,7 @@ import { z } from "zod";
 /** Lifecycle of a vendor repair order in the portal */
 export const VendorRoStatusSchema = z.enum([
   "Assigned",
+  "QuestionsOpen",
   "EstimatePending",
   "EstimateSubmitted",
   "EstimateApproved",
@@ -22,6 +23,8 @@ export const EstimateLineSchema = z.object({
   lineType: z.enum(["Labor", "Parts", "Misc", "Core", "Tax"]).default("Labor"),
   quantity: z.number().nonnegative(),
   unitPrice: z.number().nonnegative(),
+  /** Labor hours when lineType is Labor (quantity may also be hours) */
+  laborHours: z.number().nonnegative().optional(),
   vmrsCode: z.string().max(20).optional(),
   notes: z.string().max(1000).optional(),
 });
@@ -34,6 +37,7 @@ export const SubmitEstimateSchema = z.object({
   laborTotal: z.number().nonnegative().optional(),
   partsTotal: z.number().nonnegative().optional(),
   taxTotal: z.number().nonnegative().optional(),
+  estimatedLaborHours: z.number().nonnegative().optional(),
   notes: z.string().max(2000).optional(),
   lines: z.array(EstimateLineSchema).min(1),
   estimatedCompletionDate: z.string().optional(),
@@ -46,8 +50,8 @@ export const InvoiceUploadSchema = z.object({
   invoiceNumber: z.string().min(1).max(64),
   invoiceDate: z.string().min(8),
   invoiceTotal: z.number().nonnegative(),
+  actualLaborHours: z.number().nonnegative().optional(),
   fileName: z.string().min(1),
-  /** Base64-encoded PDF or image content */
   fileContentBase64: z.string().min(1),
   contentType: z
     .string()
@@ -60,10 +64,38 @@ export const InvoiceUploadSchema = z.object({
 
 export type InvoiceUploadInput = z.infer<typeof InvoiceUploadSchema>;
 
+export const OrderMessageSchema = z.object({
+  orderId: z.string().min(1),
+  body: z.string().min(1).max(4000),
+  /** vendor asks a question; shop answers or posts instructions */
+  kind: z.enum(["question", "answer", "note"]).default("question"),
+});
+
+export type OrderMessageInput = z.infer<typeof OrderMessageSchema>;
+
+export const ApprovalDecisionSchema = z.object({
+  orderId: z.string().min(1),
+  decision: z.enum(["approve", "reject"]),
+  notes: z.string().max(2000).optional(),
+  approvedBy: z.string().min(1).optional(),
+});
+
+export type ApprovalDecisionInput = z.infer<typeof ApprovalDecisionSchema>;
+
 export interface TmtShop {
   shopId: string;
   name: string;
   region?: string;
+}
+
+export interface OrderMessage {
+  messageId: string;
+  orderId: string;
+  kind: "question" | "answer" | "note";
+  authorRole: "vendor" | "shop";
+  authorName: string;
+  body: string;
+  createdAt: string;
 }
 
 export interface VendorRepairOrder {
@@ -83,15 +115,27 @@ export interface VendorRepairOrder {
   dueDate?: string;
   poNumber?: string;
   authorizedAmount?: number;
+  /** Published / OEM / fleet guide time when available */
+  standardRepairHours?: number;
+  standardRepairSource?: string;
   vendorEstimate?: number;
+  estimatedLaborHours?: number;
   estimateSubmittedAt?: string;
   estimateLines?: EstimateLine[];
   estimateNotes?: string;
+  approvalStatus?: "Pending" | "Approved" | "Rejected";
+  approvedAt?: string;
+  approvedBy?: string;
+  approvalNotes?: string;
+  workStartedAt?: string;
   invoiceNumber?: string;
   invoiceTotal?: number;
+  actualLaborHours?: number;
   invoiceSubmittedAt?: string;
   invoiceScanJobId?: string;
   invoiceScanStatus?: "Queued" | "Processing" | "Completed" | "Failed";
+  messages?: OrderMessage[];
+  openQuestionCount?: number;
   lastUpdatedAt: string;
 }
 
@@ -101,12 +145,36 @@ export interface DashboardSummary {
   totalOpen: number;
   awaitingEstimate: number;
   awaitingApproval: number;
+  questionsOpen: number;
   inProgress: number;
   awaitingInvoice: number;
   scanning: number;
   closedThisMonth: number;
   estimateValueOpen: number;
   invoiceValuePending: number;
+}
+
+export interface VendorPerformanceRow {
+  vendorId: string;
+  vendorName: string;
+  shopId: string | "ALL";
+  shopName: string;
+  ordersClosed: number;
+  ordersOpen: number;
+  avgEstimateAmount: number;
+  avgInvoiceAmount: number;
+  /** (invoice - estimate) / estimate */
+  estimateVariancePct: number | null;
+  avgEstimatedLaborHours: number | null;
+  avgActualLaborHours: number | null;
+  avgStandardRepairHours: number | null;
+  /** (actual - standard) / standard when SRT present */
+  srtVariancePct: number | null;
+  /** (estimated labor - standard) / standard when SRT present */
+  estimateVsSrtPct: number | null;
+  onTimeCompletionPct: number | null;
+  questionsAsked: number;
+  avgApprovalHours: number | null;
 }
 
 export interface EstimateResult {
@@ -150,4 +218,6 @@ export interface CreateVendorOrderInput {
   dueDate?: string;
   poNumber?: string;
   authorizedAmount?: number;
+  standardRepairHours?: number;
+  standardRepairSource?: string;
 }

@@ -4,9 +4,11 @@ import cors from "cors";
 import dotenv from "dotenv";
 import express from "express";
 import {
+  ApprovalDecisionSchema,
   VendorLoginSchema,
   createTmtClientFromEnv,
   InvoiceUploadSchema,
+  OrderMessageSchema,
   SubmitEstimateSchema,
   type VendorSession,
 } from "@tmt-fueling/tmt-client";
@@ -23,36 +25,44 @@ const client = createTmtClientFromEnv();
 const port = Number(process.env.VENDOR_PORT ?? process.env.PORT ?? 8790);
 const host = process.env.HOST ?? "0.0.0.0";
 
-app.use(
-  cors({
-    origin: process.env.CORS_ORIGIN ?? "*",
-  }),
-);
+app.use(cors({ origin: process.env.CORS_ORIGIN ?? "*" }));
 app.use(express.json({ limit: "25mb" }));
+
+type AuthedRequest = express.Request & { vendorSession?: VendorSession };
 
 function readBearer(req: express.Request): string | undefined {
   const header = req.header("authorization") ?? "";
   const match = /^Bearer\s+(.+)$/i.exec(header);
   if (match) return match[1].trim();
-  const alt = req.header("x-vendor-session");
-  return alt?.trim() || undefined;
+  return req.header("x-vendor-session")?.trim() || undefined;
 }
 
-function requireVendor(
+function requireAuth(
   req: express.Request,
   res: express.Response,
   next: express.NextFunction,
 ): void {
-  const token = readBearer(req);
-  const session = client.getVendorSession(token);
+  const session = client.getVendorSession(readBearer(req));
   if (!session) {
     res.status(401).json({
-      error: "Authentication required. Sign in with your TMT vendor password.",
+      error: "Authentication required. Sign in with your TMT credentials.",
     });
     return;
   }
-  (req as express.Request & { vendorSession?: VendorSession }).vendorSession =
-    session;
+  (req as AuthedRequest).vendorSession = session;
+  next();
+}
+
+function requireShop(
+  req: express.Request,
+  res: express.Response,
+  next: express.NextFunction,
+): void {
+  const session = (req as AuthedRequest).vendorSession;
+  if (!session || session.portalRole !== "shop") {
+    res.status(403).json({ error: "Shop portal access required" });
+    return;
+  }
   next();
 }
 
@@ -62,10 +72,14 @@ app.get("/api/health", async (_req, res) => {
     service: "tmt-vendor-portal-api",
     capabilities: [
       "vendor-login",
+      "shop-login",
       "vendor-repair-orders",
+      "vendor-questions",
       "estimate-submission",
+      "estimate-approval",
       "invoice-scanning",
       "shop-dashboard",
+      "vendor-performance",
     ],
     authProtocols: ["tmtPassword", "portalToken", "oidc"],
     ...health,
@@ -77,15 +91,15 @@ app.get("/api/auth/protocols", (_req, res) => {
     protocols: [
       {
         id: "tmtPassword",
-        label: "TMT vendor password",
+        label: "TMT password",
         description:
-          "Password assigned on the vendor record in TMT Fleet Maintenance (Vendor Master).",
+          "Password assigned in TMT (Vendor Master for vendors, shop account for fleet staff).",
       },
       {
         id: "portalToken",
         label: "Portal security token",
         description:
-          "Alternate shared secret or one-time portal token issued by the fleet security team.",
+          "Alternate shared secret or one-time portal token issued by fleet security.",
       },
       {
         id: "oidc",
@@ -129,7 +143,7 @@ app.post("/api/auth/logout", (req, res) => {
   res.json({ success: true });
 });
 
-app.get("/api/shops", requireVendor, async (_req, res) => {
+app.get("/api/shops", requireAuth, async (_req, res) => {
   try {
     const shops = await client.listShops();
     res.json({ shops, mock: client.isMock });
@@ -140,22 +154,32 @@ app.get("/api/shops", requireVendor, async (_req, res) => {
   }
 });
 
-app.get("/api/orders", requireVendor, async (req, res) => {
+app.get("/api/orders", requireAuth, async (req, res) => {
   try {
-    const session = (req as express.Request & { vendorSession?: VendorSession })
-      .vendorSession!;
+    const session = (req as AuthedRequest).vendorSession!;
     const shopId =
       typeof req.query.shopId === "string" ? req.query.shopId : undefined;
     const status =
       typeof req.query.status === "string" ? req.query.status : undefined;
+    const vendorId =
+      session.portalRole === "vendor"
+        ? session.vendorId
+        : typeof req.query.vendorId === "string"
+          ? req.query.vendorId
+          : undefined;
     const orders = await client.listVendorOrders({
-      vendorId: session.vendorId,
+      vendorId,
       shopId,
       status: status as
         | undefined
         | import("@tmt-fueling/tmt-client").VendorRoStatus,
     });
-    res.json({ orders, mock: client.isMock, vendorId: session.vendorId });
+    res.json({
+      orders,
+      mock: client.isMock,
+      vendorId: vendorId ?? null,
+      portalRole: session.portalRole,
+    });
   } catch (err) {
     res.status(502).json({
       error: err instanceof Error ? err.message : String(err),
@@ -163,12 +187,14 @@ app.get("/api/orders", requireVendor, async (req, res) => {
   }
 });
 
-app.get("/api/orders/:orderId", requireVendor, async (req, res) => {
+app.get("/api/orders/:orderId", requireAuth, async (req, res) => {
   try {
-    const session = (req as express.Request & { vendorSession?: VendorSession })
-      .vendorSession!;
+    const session = (req as AuthedRequest).vendorSession!;
     const order = await client.getVendorOrder(req.params.orderId);
-    if (order.vendorId !== session.vendorId) {
+    if (
+      session.portalRole === "vendor" &&
+      order.vendorId !== session.vendorId
+    ) {
       res.status(403).json({ error: "Order is not assigned to this vendor" });
       return;
     }
@@ -192,18 +218,24 @@ const CreateOrderBody = z.object({
   dueDate: z.string().optional(),
   poNumber: z.string().optional(),
   authorizedAmount: z.number().nonnegative().optional(),
+  standardRepairHours: z.number().nonnegative().optional(),
+  standardRepairSource: z.string().optional(),
 });
 
-/** Post a TMT vendor repair order assigned to the signed-in vendor */
-app.post("/api/orders", requireVendor, async (req, res) => {
+app.post("/api/orders", requireAuth, async (req, res) => {
   try {
-    const session = (req as express.Request & { vendorSession?: VendorSession })
-      .vendorSession!;
+    const session = (req as AuthedRequest).vendorSession!;
     const body = CreateOrderBody.parse(req.body);
     const order = await client.createVendorOrder({
       ...body,
-      vendorId: session.vendorId,
-      vendorName: session.vendorName,
+      vendorId:
+        session.portalRole === "vendor"
+          ? session.vendorId
+          : body.vendorId || "VND-SPEEDCO",
+      vendorName:
+        session.portalRole === "vendor"
+          ? session.vendorName
+          : body.vendorName || "SpeedCo Fleet Services",
     });
     res.status(201).json({ order, mock: client.isMock });
   } catch (err) {
@@ -217,13 +249,14 @@ app.post("/api/orders", requireVendor, async (req, res) => {
   }
 });
 
-/** Receive and process a repair estimate for a vendor RO */
-app.post("/api/orders/:orderId/estimate", requireVendor, async (req, res) => {
+app.post("/api/orders/:orderId/estimate", requireAuth, async (req, res) => {
   try {
-    const session = (req as express.Request & { vendorSession?: VendorSession })
-      .vendorSession!;
+    const session = (req as AuthedRequest).vendorSession!;
     const existing = await client.getVendorOrder(req.params.orderId);
-    if (existing.vendorId !== session.vendorId) {
+    if (
+      session.portalRole === "vendor" &&
+      existing.vendorId !== session.vendorId
+    ) {
       res.status(403).json({ error: "Order is not assigned to this vendor" });
       return;
     }
@@ -245,13 +278,123 @@ app.post("/api/orders/:orderId/estimate", requireVendor, async (req, res) => {
   }
 });
 
-/** Upload final invoice and send to TMT vendor invoice scanning */
-app.post("/api/orders/:orderId/invoice", requireVendor, async (req, res) => {
+app.post("/api/orders/:orderId/messages", requireAuth, async (req, res) => {
   try {
-    const session = (req as express.Request & { vendorSession?: VendorSession })
-      .vendorSession!;
+    const session = (req as AuthedRequest).vendorSession!;
     const existing = await client.getVendorOrder(req.params.orderId);
-    if (existing.vendorId !== session.vendorId) {
+    if (
+      session.portalRole === "vendor" &&
+      existing.vendorId !== session.vendorId
+    ) {
+      res.status(403).json({ error: "Order is not assigned to this vendor" });
+      return;
+    }
+    const body = OrderMessageSchema.parse({
+      ...req.body,
+      orderId: req.params.orderId,
+      kind:
+        req.body?.kind ??
+        (session.portalRole === "vendor" ? "question" : "answer"),
+    });
+    const message = await client.postOrderMessage({
+      ...body,
+      authorRole: session.portalRole,
+      authorName: session.vendorName,
+    });
+    const order = await client.getVendorOrder(req.params.orderId);
+    res.status(201).json({ message, order, mock: client.isMock });
+  } catch (err) {
+    if (err && typeof err === "object" && "issues" in err) {
+      res.status(400).json({ error: "Validation failed", details: err });
+      return;
+    }
+    res.status(502).json({
+      error: err instanceof Error ? err.message : String(err),
+    });
+  }
+});
+
+app.post(
+  "/api/orders/:orderId/approval",
+  requireAuth,
+  requireShop,
+  async (req, res) => {
+    try {
+      const session = (req as AuthedRequest).vendorSession!;
+      const body = ApprovalDecisionSchema.parse({
+        ...req.body,
+        orderId: req.params.orderId,
+        approvedBy: req.body?.approvedBy ?? session.vendorName,
+      });
+      const result = await client.decideEstimateApproval(body);
+      res.json({ ...result, mock: client.isMock });
+    } catch (err) {
+      if (err && typeof err === "object" && "issues" in err) {
+        res.status(400).json({ error: "Validation failed", details: err });
+        return;
+      }
+      const message = err instanceof Error ? err.message : String(err);
+      res.status(message.includes("not awaiting") ? 409 : 502).json({
+        error: message,
+      });
+    }
+  },
+);
+
+app.post("/api/orders/:orderId/start-work", requireAuth, async (req, res) => {
+  try {
+    const session = (req as AuthedRequest).vendorSession!;
+    const existing = await client.getVendorOrder(req.params.orderId);
+    if (
+      session.portalRole === "vendor" &&
+      existing.vendorId !== session.vendorId
+    ) {
+      res.status(403).json({ error: "Order is not assigned to this vendor" });
+      return;
+    }
+    const order = await client.startVendorWork(req.params.orderId);
+    res.json({ order, mock: client.isMock });
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    res.status(message.includes("Cannot start") ? 409 : 502).json({
+      error: message,
+    });
+  }
+});
+
+app.post(
+  "/api/orders/:orderId/ready-for-invoice",
+  requireAuth,
+  async (req, res) => {
+    try {
+      const session = (req as AuthedRequest).vendorSession!;
+      const existing = await client.getVendorOrder(req.params.orderId);
+      if (
+        session.portalRole === "vendor" &&
+        existing.vendorId !== session.vendorId
+      ) {
+        res.status(403).json({ error: "Order is not assigned to this vendor" });
+        return;
+      }
+      const order = await client.markReadyForInvoice(req.params.orderId);
+      res.json({ order, mock: client.isMock });
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      res.status(message.includes("Cannot mark") ? 409 : 502).json({
+        error: message,
+      });
+    }
+  },
+);
+
+app.post("/api/orders/:orderId/invoice", requireAuth, async (req, res) => {
+  try {
+    const session = (req as AuthedRequest).vendorSession!;
+    const existing = await client.getVendorOrder(req.params.orderId);
+    if (
+      session.portalRole === "vendor" &&
+      existing.vendorId !== session.vendorId
+    ) {
       res.status(403).json({ error: "Order is not assigned to this vendor" });
       return;
     }
@@ -273,7 +416,7 @@ app.post("/api/orders/:orderId/invoice", requireVendor, async (req, res) => {
   }
 });
 
-app.get("/api/dashboard", requireVendor, async (req, res) => {
+app.get("/api/dashboard", requireAuth, async (req, res) => {
   try {
     const shopId =
       typeof req.query.shopId === "string" ? req.query.shopId : undefined;
@@ -285,6 +428,26 @@ app.get("/api/dashboard", requireVendor, async (req, res) => {
     });
   }
 });
+
+app.get(
+  "/api/performance",
+  requireAuth,
+  requireShop,
+  async (req, res) => {
+    try {
+      const shopId =
+        typeof req.query.shopId === "string" ? req.query.shopId : undefined;
+      const vendorId =
+        typeof req.query.vendorId === "string" ? req.query.vendorId : undefined;
+      const rows = await client.getVendorPerformance({ shopId, vendorId });
+      res.json({ rows, mock: client.isMock });
+    } catch (err) {
+      res.status(502).json({
+        error: err instanceof Error ? err.message : String(err),
+      });
+    }
+  },
+);
 
 const webDist = path.join(rootDir, "apps/vendor-web/dist");
 app.use(express.static(webDist));

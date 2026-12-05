@@ -2,6 +2,7 @@ import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { z } from "zod";
 
 export const VendorLoginSchema = z.object({
+  /** Vendor ID or shop account ID */
   vendorId: z.string().min(1),
   password: z.string().min(1),
   /**
@@ -10,18 +11,24 @@ export const VendorLoginSchema = z.object({
    * - portalToken: alternate one-time / shared portal secret
    * - oidc: reserved for SSO handoff (requires IdP configuration)
    */
-  protocol: z.enum(["tmtPassword", "portalToken", "oidc"]).default("tmtPassword"),
+  protocol: z
+    .enum(["tmtPassword", "portalToken", "oidc"])
+    .default("tmtPassword"),
+  /** vendor = repair vendor workspace; shop = fleet shop operations portal */
+  portalRole: z.enum(["vendor", "shop"]).default("vendor"),
 });
 
 export type VendorLoginInput = z.infer<typeof VendorLoginSchema>;
 
 export type AuthProtocol = VendorLoginInput["protocol"];
+export type PortalRole = VendorLoginInput["portalRole"];
 
 export interface VendorSession {
   sessionToken: string;
   vendorId: string;
   vendorName: string;
   protocol: AuthProtocol;
+  portalRole: PortalRole;
   shops: string[];
   expiresAt: string;
 }
@@ -33,38 +40,63 @@ export interface VendorAuthResult {
   session?: VendorSession;
 }
 
-interface VendorCredential {
-  vendorId: string;
-  vendorName: string;
-  /** Demo password mirrored from TMT Vendor Master */
+interface AccountCredential {
+  accountId: string;
+  displayName: string;
+  portalRole: PortalRole;
   tmtPassword: string;
-  /** Alternate portal shared secret */
   portalToken: string;
   shops: string[];
 }
 
-/** Seed vendors for mock / demo. Live mode validates against TMT. */
-export const MOCK_VENDOR_CREDENTIALS: VendorCredential[] = [
+/** Seed accounts for mock / demo. Live mode validates against TMT. */
+export const MOCK_ACCOUNTS: AccountCredential[] = [
   {
-    vendorId: "VND-SPEEDCO",
-    vendorName: "SpeedCo Fleet Services",
+    accountId: "VND-SPEEDCO",
+    displayName: "SpeedCo Fleet Services",
+    portalRole: "vendor",
     tmtPassword: "TmtVendor!42",
     portalToken: "PORTAL-SPEEDCO-DEMO",
     shops: ["DAL-01", "HOU-02", "ATL-03", "CHI-04"],
   },
   {
-    vendorId: "VND-FLEETNET",
-    vendorName: "FleetNet Service Partners",
+    accountId: "VND-FLEETNET",
+    displayName: "FleetNet Service Partners",
+    portalRole: "vendor",
     tmtPassword: "FleetNet#19",
     portalToken: "PORTAL-FLEETNET-DEMO",
     shops: ["DAL-01", "ATL-03"],
   },
+  {
+    accountId: "SHOP-DAL01",
+    displayName: "Dallas Central Shop",
+    portalRole: "shop",
+    tmtPassword: "ShopPortal!42",
+    portalToken: "PORTAL-SHOP-DAL01",
+    shops: ["DAL-01"],
+  },
+  {
+    accountId: "SHOP-ALL",
+    displayName: "Fleet Shop Operations",
+    portalRole: "shop",
+    tmtPassword: "ShopPortal!42",
+    portalToken: "PORTAL-SHOP-ALL",
+    shops: ["DAL-01", "HOU-02", "ATL-03", "CHI-04"],
+  },
 ];
 
-const sessions = new Map<
-  string,
-  VendorSession & { passwordHash: string }
->();
+/** @deprecated use MOCK_ACCOUNTS */
+export const MOCK_VENDOR_CREDENTIALS = MOCK_ACCOUNTS.filter(
+  (a) => a.portalRole === "vendor",
+).map((a) => ({
+  vendorId: a.accountId,
+  vendorName: a.displayName,
+  tmtPassword: a.tmtPassword,
+  portalToken: a.portalToken,
+  shops: a.shops,
+}));
+
+const sessions = new Map<string, VendorSession & { passwordHash: string }>();
 
 function hashSecret(value: string): string {
   return createHash("sha256").update(value).digest("hex");
@@ -78,7 +110,7 @@ function safeEqual(a: string, b: string): boolean {
 }
 
 function issueSession(
-  vendor: VendorCredential,
+  account: AccountCredential,
   protocol: AuthProtocol,
   mock: boolean,
 ): VendorAuthResult {
@@ -86,10 +118,11 @@ function issueSession(
   const expiresAt = new Date(Date.now() + 8 * 60 * 60 * 1000).toISOString();
   const session: VendorSession = {
     sessionToken,
-    vendorId: vendor.vendorId,
-    vendorName: vendor.vendorName,
+    vendorId: account.accountId,
+    vendorName: account.displayName,
     protocol,
-    shops: vendor.shops,
+    portalRole: account.portalRole,
+    shops: account.shops,
     expiresAt,
   };
   sessions.set(sessionToken, {
@@ -99,7 +132,7 @@ function issueSession(
   return {
     success: true,
     mock,
-    message: `Signed in as ${vendor.vendorName} via ${protocolLabel(protocol)}`,
+    message: `Signed in as ${account.displayName} (${account.portalRole}) via ${protocolLabel(protocol)}`,
     session,
   };
 }
@@ -107,7 +140,7 @@ function issueSession(
 export function protocolLabel(protocol: AuthProtocol): string {
   switch (protocol) {
     case "tmtPassword":
-      return "TMT vendor password";
+      return "TMT password";
     case "portalToken":
       return "portal security token";
     case "oidc":
@@ -129,19 +162,24 @@ export function mockAuthenticateVendor(
     };
   }
 
-  const vendor = MOCK_VENDOR_CREDENTIALS.find(
-    (v) => v.vendorId.toLowerCase() === input.vendorId.trim().toLowerCase(),
+  const account = MOCK_ACCOUNTS.find(
+    (v) =>
+      v.accountId.toLowerCase() === input.vendorId.trim().toLowerCase() &&
+      v.portalRole === input.portalRole,
   );
-  if (!vendor) {
+  if (!account) {
     return {
       success: false,
       mock: true,
-      message: "Unknown vendor ID. Use the Vendor ID from TMT Vendor Master.",
+      message:
+        input.portalRole === "shop"
+          ? "Unknown shop account. Try SHOP-DAL01 or SHOP-ALL."
+          : "Unknown vendor ID. Use the Vendor ID from TMT Vendor Master.",
     };
   }
 
   const expected =
-    input.protocol === "portalToken" ? vendor.portalToken : vendor.tmtPassword;
+    input.protocol === "portalToken" ? account.portalToken : account.tmtPassword;
   if (!safeEqual(input.password, expected)) {
     return {
       success: false,
@@ -149,11 +187,11 @@ export function mockAuthenticateVendor(
       message:
         input.protocol === "portalToken"
           ? "Invalid portal security token."
-          : "Invalid TMT vendor password.",
+          : "Invalid TMT password.",
     };
   }
 
-  return issueSession(vendor, input.protocol, true);
+  return issueSession(account, input.protocol, true);
 }
 
 /** Create a portal session after live TMT / IdP validation succeeds. */
@@ -161,13 +199,15 @@ export function createAuthenticatedSession(input: {
   vendorId: string;
   vendorName: string;
   protocol: AuthProtocol;
+  portalRole?: PortalRole;
   shops?: string[];
   mock?: boolean;
 }): VendorAuthResult {
   return issueSession(
     {
-      vendorId: input.vendorId,
-      vendorName: input.vendorName,
+      accountId: input.vendorId,
+      displayName: input.vendorName,
+      portalRole: input.portalRole ?? "vendor",
       tmtPassword: "",
       portalToken: "",
       shops: input.shops ?? [],
@@ -196,14 +236,16 @@ export function revokeSession(sessionToken?: string | null): void {
 export function listDemoCredentials(): Array<{
   vendorId: string;
   vendorName: string;
+  portalRole: PortalRole;
   protocolHints: string[];
 }> {
-  return MOCK_VENDOR_CREDENTIALS.map((v) => ({
-    vendorId: v.vendorId,
-    vendorName: v.vendorName,
-    protocolHints: [
-      "TMT Vendor Master password",
-      "Alternate portal security token",
-    ],
+  return MOCK_ACCOUNTS.map((v) => ({
+    vendorId: v.accountId,
+    vendorName: v.displayName,
+    portalRole: v.portalRole,
+    protocolHints:
+      v.portalRole === "shop"
+        ? ["Shop portal password", "Alternate portal security token"]
+        : ["TMT Vendor Master password", "Alternate portal security token"],
   }));
 }
