@@ -1,17 +1,19 @@
-Welcome to the Trimble Vendor Portal for TMT Fleet Maintenance — a secure workspace where outside vendors manage repair orders, estimates, and invoices.
+Welcome to the Trimble Vendor Portal for TMT Fleet Maintenance — a secure workspace for outside repair vendors and the fleet shop that manages them.
 
-Vendors must sign in before any work begins. Use the password assigned in TMT Vendor Master, an alternate portal security token, or optional enterprise single sign-on.
+Vendors sign in with the password assigned in TMT Vendor Master. Shop staff sign in separately to approve work and monitor performance.
 
-After authentication, the dashboard summarizes open orders, estimates awaiting action, work in progress, and the invoice scanning pipeline — with Trimble Modus branding throughout.
+On the vendor side, an assigned repair order shows the full lifecycle: ask clarifying questions, submit an estimate with labor hours, wait for shop approval, start the work, and post the final invoice into TMT invoice scanning.
 
-Filter the entire portal by TMT shop. Selecting Dallas Central Shop updates metrics and the shop performance table so vendors focus on one location’s workload and open value.
+When a standard repair time is published for the job, the vendor sees it beside their estimate so labor hours can be compared before submission.
 
-The Repair Orders tab lists every vendor repair order assigned from TMT — including shop, unit, status, authorized amount, and current estimate.
+Estimates above the authorized amount are rejected. Once submitted, the order waits for shop approval — the vendor cannot invoice until the shop says proceed.
 
-Open an assigned order to submit a repair estimate. Enter labor and parts lines, review the total against the authorized amount, and post the Vendor Estimate back to TMT. Totals that exceed authorization are rejected.
+After approval, the vendor starts work, marks the job ready for invoice, and uploads the final PDF with actual labor hours for TMT scanning.
 
-When the work is complete, upload the final invoice PDF and send it to TMT vendor invoice scanning. Artificial intelligence extracts the invoice data onto the repair order, and the portal tracks the scan job status.
+On the shop side, operations staff see open questions and estimates awaiting approval, filtered by TMT shop.
 
-Fleet teams can also post a new vendor repair order from the dashboard — assigning the complaint, shop, unit, and authorized amount to the signed-in vendor in TMT.
+Shop supervisors answer vendor questions, then approve or reject the estimate with notes that appear back on the vendor order.
 
-That is the Trimble Vendor Portal end to end: secure vendor login, shop dashboards, repair estimates, and invoice scanning into TMT Fleet Maintenance. Thank you.
+Vendor performance monitoring compares invoice totals to estimates, and compares both estimated and actual labor hours to standard repair times when available — plus on-time completion and approval turnaround.
+
+That is the Trimble Vendor Portal end to end: vendor questions, estimates, approvals, invoices, and shop performance against estimates and standard repair times in TMT Fleet Maintenance. Thank you.

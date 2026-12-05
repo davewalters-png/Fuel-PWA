@@ -275,52 +275,64 @@ def build() -> None:
     # Narration has 9 paragraphs → map to 9 visual beats + close.
     title = slide_title()
     security = slide_security()
-    capabilities = slide_capabilities()
     close = slide_close()
 
     login = frame_capture(
         CAPTURES / "01-login.png",
         "Step 1",
-        "Vendor sign-in with TMT password",
+        "Vendor or shop sign-in",
         "cap-login.png",
     )
     dashboard = frame_capture(
         CAPTURES / "02-dashboard.png",
-        "Step 2",
-        "Authenticated shop dashboard",
+        "Vendor workspace",
+        "My work — repair lifecycle at a glance",
         "cap-dashboard.png",
     )
-    shop = frame_capture(
-        CAPTURES / "03-shop-filter.png",
-        "Step 3",
-        "Filter workload by TMT shop",
-        "cap-shop.png",
-    )
-    orders = frame_capture(
+    workflow = frame_capture(
         CAPTURES / "04-orders.png",
-        "Step 4",
-        "Assigned vendor repair orders",
-        "cap-orders.png",
+        "Vendor order",
+        "Questions · estimate · SRT · approval path",
+        "cap-workflow.png",
+        focus="middle",
     )
     estimate = frame_capture(
         CAPTURES / "05-estimate.png",
-        "Step 5",
-        "Submit repair estimate to TMT",
+        "Vendor estimate",
+        "Submit estimate — awaiting shop approval",
         "cap-estimate.png",
         focus="middle",
     )
     invoice = frame_capture(
         CAPTURES / "06-invoice.png",
-        "Step 6",
-        "Upload invoice → TMT scanning",
+        "Vendor invoice",
+        "Upload final invoice → TMT scanning",
         "cap-invoice.png",
         focus="middle",
     )
-    post_ro = frame_capture(
+    shop_ops_path = (
+        CAPTURES / "02b-shop-ops.png"
+        if (CAPTURES / "02b-shop-ops.png").exists()
+        else CAPTURES / "02-dashboard.png"
+    )
+    shop_ops = frame_capture(
+        shop_ops_path,
+        "Shop operations",
+        "Questions open · estimates awaiting approval",
+        "cap-shop-ops.png",
+    )
+    shop_approve = frame_capture(
+        CAPTURES / "03-shop-filter.png",
+        "Shop approval",
+        "Answer questions · approve or reject estimate",
+        "cap-shop-approve.png",
+        focus="middle",
+    )
+    performance = frame_capture(
         CAPTURES / "07-post-ro.png",
-        "Step 7",
-        "Post a new vendor repair order",
-        "cap-post-ro.png",
+        "Shop performance",
+        "Estimates vs invoice · labor vs standard repair time",
+        "cap-performance.png",
     )
 
     visuals = [
@@ -328,27 +340,28 @@ def build() -> None:
         security,
         login,
         dashboard,
-        shop,
-        orders,
+        workflow,
         estimate,
         invoice,
-        post_ro,
+        shop_ops,
+        shop_approve,
+        performance,
         close,
     ]
 
-    # Prefer exact cue starts from the generated VTT; fall back to measured defaults.
     cue_starts = [c[0] for c in cues] if cues else []
     chosen = [
         0.0,
-        cue_starts[1] if len(cue_starts) > 1 else 10.42,  # sign in / security
-        cue_starts[2] if len(cue_starts) > 2 else 14.21,  # login UI
-        cue_starts[3] if len(cue_starts) > 3 else 22.96,  # dashboard
-        cue_starts[4] if len(cue_starts) > 4 else 35.14,  # shop filter
-        cue_starts[6] if len(cue_starts) > 6 else 47.87,  # orders
-        cue_starts[7] if len(cue_starts) > 7 else 58.80,  # estimate
-        cue_starts[10] if len(cue_starts) > 10 else 74.45,  # invoice
-        cue_starts[12] if len(cue_starts) > 12 else 89.04,  # post RO
-        cue_starts[13] if len(cue_starts) > 13 else 100.04,  # close
+        cue_starts[1] if len(cue_starts) > 1 else 9.5,
+        cue_starts[2] if len(cue_starts) > 2 else 14.5,
+        cue_starts[3] if len(cue_starts) > 3 else 19.6,
+        cue_starts[4] if len(cue_starts) > 4 else 35.0,
+        cue_starts[5] if len(cue_starts) > 5 else 43.7,
+        cue_starts[7] if len(cue_starts) > 7 else 54.8,
+        cue_starts[8] if len(cue_starts) > 8 else 65.2,
+        cue_starts[9] if len(cue_starts) > 9 else 73.6,
+        cue_starts[10] if len(cue_starts) > 10 else 81.4,
+        cue_starts[11] if len(cue_starts) > 11 else 94.5,
     ]
     timeline: list[tuple[float, float, Path]] = []
     for i, vis in enumerate(visuals):
@@ -357,7 +370,9 @@ def build() -> None:
         if end <= start:
             end = min(duration, start + 1.5)
         timeline.append((start, end, vis))
-    timeline[-1] = (timeline[-1][0], duration, close)    concat_list = OUT / "vendor_concat.txt"
+    timeline[-1] = (timeline[-1][0], duration, close)
+
+    concat_list = OUT / "vendor_concat.txt"
     segment_files: list[Path] = []
     for idx, (start, end, img_path) in enumerate(timeline):
         seg_dur = max(0.35, end - start)

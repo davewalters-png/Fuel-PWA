@@ -296,16 +296,20 @@ export function App() {
     summaries.find((s) => s.shopId === "ALL") ?? summaries[0] ?? null;
 
   async function refreshLists(selectedShop = shopId) {
+    // Prefer stored session so shop fetches work immediately after login
+    // (React setSession state may not have committed yet).
+    const role =
+      loadStoredSession()?.portalRole ?? session?.portalRole ?? "vendor";
     const [dash, orderList, perf] = await Promise.all([
       fetchDashboard(selectedShop),
       fetchOrders({ shopId: selectedShop }),
-      session?.portalRole === "shop"
+      role === "shop"
         ? fetchPerformance({ shopId: selectedShop })
-        : Promise.resolve(performance),
+        : Promise.resolve([] as typeof performance),
     ]);
     setSummaries(dash);
     setOrders(orderList);
-    if (session?.portalRole === "shop") {
+    if (role === "shop") {
       setPerformance(perf);
       const pending = await fetchOrders({
         shopId: selectedShop,
