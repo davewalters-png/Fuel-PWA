@@ -116,8 +116,6 @@ def draw_bullets(
         for i, line in enumerate(lines):
             c.drawString(LEFT + 12, y, line)
             y -= size + 2
-            if i == 0:
-                c.setFillColor(GRAY)
         y -= 4
     return y
 
@@ -142,164 +140,170 @@ def fit_image(
     return y - 10
 
 
-def build(pdf_path: Path, shots: dict[str, Path]) -> None:
+def page_shot(
+    c: canvas.Canvas,
+    f: dict[str, str],
+    page: int,
+    total: int,
+    title: str,
+    subtitle: str,
+    bullets: list[str],
+    shot: Path | None,
+    max_h: float = 420,
+) -> None:
+    y = header(c, f, title, subtitle)
+    y = draw_bullets(c, f, y, bullets)
+    if shot and shot.exists():
+        fit_image(c, shot, LEFT, y, WIDTH, max_h)
+    footer(c, f, page, total)
+    c.showPage()
+
+
+def build(pdf_path: Path, shots: dict[str, Path | None]) -> None:
     f = fonts()
     c = canvas.Canvas(str(pdf_path), pagesize=letter)
-    total = 5
+    total = 7
 
     # Page 1 — Capability summary
     y = header(
         c,
         f,
         "What the Vendor Portal can do",
-        "Secure vendor workspace interfaced to Trimble TMT Fleet Maintenance.",
+        "Vendor repair lifecycle and shop performance monitoring for TMT Fleet Maintenance.",
     )
     c.setFillColor(BLUE_DARK)
     c.setFont(f["b"], 11)
-    c.drawString(LEFT, y, "Capabilities at a glance")
-    y -= 16
-    y = draw_bullets(
-        c,
-        f,
-        y,
-        [
-            "Vendor sign-in required — password assigned in TMT Vendor Master, alternate portal security token, or optional enterprise SSO (OIDC).",
-            "Post TMT vendor repair orders assigned to the signed-in vendor.",
-            "Receive assigned vendor ROs and submit repair estimates (authorized-amount enforcement; HTTP 417 when exceeded).",
-            "Upload the final invoice PDF/image and send it to TMT vendor invoice scanning for AI extraction onto the RO.",
-            "Dashboarding with filter by TMT shop — open workload, estimate queue, invoice/scan pipeline, and open value.",
-            "Live Integration Toolkit mode or mock demo mode (TMT_MOCK) using the shared @tmt-fueling/tmt-client.",
-        ],
-    )
-    y -= 6
-    c.setFillColor(BLUE_DARK)
-    c.setFont(f["b"], 11)
-    c.drawString(LEFT, y, "Security protocols")
+    c.drawString(LEFT, y, "Vendor workspace")
     y -= 14
     y = draw_bullets(
         c,
         f,
         y,
         [
-            "tmtPassword — credential stored/assigned on the vendor record in TMT.",
-            "portalToken — alternate shared secret or one-time token from fleet security.",
-            "oidc — enterprise IdP when OIDC_ISSUER / OIDC_CLIENT_ID are configured.",
-            "API routes for orders, estimates, invoices, and dashboards require a Bearer session after login.",
+            "Sign in with TMT Vendor Master password, portal token, or optional SSO.",
+            "Ask clarifying questions on an assigned repair order (threaded Q&A).",
+            "Submit estimates with labor hours; compare to standard repair time (SRT) when published.",
+            "Await shop approval; start work only after approval; upload final invoice to TMT scanning.",
         ],
     )
-    y -= 4
+    c.setFillColor(BLUE_DARK)
+    c.setFont(f["b"], 11)
+    c.drawString(LEFT, y, "Shop portal")
+    y -= 14
+    y = draw_bullets(
+        c,
+        f,
+        y,
+        [
+            "Operations dashboard filtered by TMT shop (questions, approvals, invoice pipeline).",
+            "Approve or reject vendor estimates; answer vendor questions with notes.",
+            "Vendor performance: invoice vs estimate, estimated/actual labor vs SRT, on-time %, approval turnaround.",
+        ],
+    )
     c.setFillColor(PALE)
-    c.roundRect(LEFT, y - 70, WIDTH, 70, 4, fill=1, stroke=0)
+    c.roundRect(LEFT, y - 78, WIDTH, 78, 4, fill=1, stroke=0)
     c.setFillColor(BLUE_DARK)
     c.setFont(f["b"], 10)
-    c.drawString(LEFT + 10, y - 18, "Demo sign-in (mock TMT)")
+    c.drawString(LEFT + 10, y - 18, "Mock demo logins")
     c.setFillColor(GRAY)
     c.setFont(f["r"], 9)
-    c.drawString(LEFT + 10, y - 34, "Vendor ID: VND-SPEEDCO")
-    c.drawString(LEFT + 10, y - 48, "TMT password: TmtVendor!42")
-    c.drawString(LEFT + 10, y - 62, "Portal token: PORTAL-SPEEDCO-DEMO")
+    c.drawString(LEFT + 10, y - 36, "Vendor: VND-SPEEDCO  /  TmtVendor!42")
+    c.drawString(LEFT + 10, y - 52, "Shop (all): SHOP-ALL  /  ShopPortal!42")
+    c.drawString(LEFT + 10, y - 68, "Shop (Dallas): SHOP-DAL01  /  ShopPortal!42")
     footer(c, f, 1, total)
     c.showPage()
 
-    # Page 2 — Login
-    y = header(
+    page_shot(
         c,
         f,
-        "1. Vendor login",
-        "Vendors authenticate before any repair orders, estimates, or invoices are available.",
-    )
-    y = draw_bullets(
-        c,
-        f,
-        y,
+        2,
+        total,
+        "1. Sign-in",
+        "Vendors and shop staff authenticate before any repair activity.",
         [
-            "Select security protocol (TMT vendor password, portal token, or SSO).",
-            "Enter TMT Vendor ID and the assigned credential, then Sign in.",
-            "Session is scoped to that vendor; orders belonging to other vendors are rejected.",
+            "Choose Vendor workspace or Shop portal, then TMT password or portal token.",
+            "Sessions are scoped: vendors see only their orders; shops can approve and monitor.",
         ],
+        shots.get("login"),
+        430,
     )
-    if shots.get("login") and shots["login"].exists():
-        y = fit_image(c, shots["login"], LEFT, y, WIDTH, 420)
-    footer(c, f, 2, total)
-    c.showPage()
 
-    # Page 3 — Dashboard + shop filter
-    y = header(
+    page_shot(
         c,
         f,
-        "2. Shop dashboard",
-        "Filter workload and open value by TMT shop after sign-in.",
-    )
-    y = draw_bullets(
-        c,
-        f,
-        y,
+        3,
+        total,
+        "2. Vendor workspace",
+        "My work dashboard and assigned repair orders from TMT.",
         [
-            "Metric cards: open orders, awaiting estimate, in progress, invoice pipeline.",
-            "Shop performance table links each TMT shop; filter updates metrics and orders.",
-            "Fleet staff can also post a vendor repair order assigned to the signed-in vendor.",
+            "Metrics for questions, estimates awaiting approval, in-progress work, and invoice pipeline.",
+            "Open an order to walk the lifecycle: questions → estimate → approval → work → invoice.",
         ],
+        shots.get("vendor_dashboard"),
+        400,
     )
-    if shots.get("dashboard") and shots["dashboard"].exists():
-        y = fit_image(c, shots["dashboard"], LEFT, y, WIDTH, 250)
-    if shots.get("shop_filter") and shots["shop_filter"].exists():
-        c.setFillColor(BLUE_DARK)
-        c.setFont(f["b"], 10)
-        c.drawString(LEFT, y, "Filtered to Dallas Central Shop")
-        y -= 12
-        fit_image(c, shots["shop_filter"], LEFT, y, WIDTH, 220)
-    footer(c, f, 3, total)
-    c.showPage()
 
-    # Page 4 — Orders + estimate
-    y = header(
+    page_shot(
         c,
         f,
-        "3. Repair orders & estimates",
-        "Vendors review assigned VROs and submit estimates back to TMT.",
-    )
-    y = draw_bullets(
-        c,
-        f,
-        y,
+        4,
+        total,
+        "3. Questions, estimate & SRT",
+        "Vendor asks questions, submits labor hours against standard repair time, awaits approval.",
         [
-            "Repair orders list shows status, shop, unit, authorized amount, and estimate.",
-            "On Assigned / Estimate Pending orders, enter labor and parts lines and submit.",
-            "Totals above the authorized amount are rejected with TMT-style HTTP 417.",
+            "Q&A thread with the shop for clarifications before estimating.",
+            "Estimate lines include labor hours; SRT displays when published for the job.",
+            "Totals above authorized amount are rejected; submitted estimates wait for shop approval.",
         ],
+        shots.get("vendor_estimate"),
+        380,
     )
-    if shots.get("orders") and shots["orders"].exists():
-        y = fit_image(c, shots["orders"], LEFT, y, WIDTH, 230)
-    if shots.get("estimate") and shots["estimate"].exists():
-        c.setFillColor(BLUE_DARK)
-        c.setFont(f["b"], 10)
-        c.drawString(LEFT, y, "Estimate submitted to TMT")
-        y -= 12
-        fit_image(c, shots["estimate"], LEFT, y, WIDTH, 230)
-    footer(c, f, 4, total)
-    c.showPage()
 
-    # Page 5 — Invoice scanning
-    y = header(
+    page_shot(
         c,
         f,
-        "4. Final invoice → TMT scanning",
-        "Upload the vendor invoice and queue TMT AI invoice scanning on the RO.",
-    )
-    y = draw_bullets(
-        c,
-        f,
-        y,
+        5,
+        total,
+        "4. Work & final invoice",
+        "After approval the vendor starts work and posts the invoice into TMT scanning.",
         [
-            "Available when the RO is Estimate Approved, In Progress, or Invoice Pending.",
-            "Provide invoice number, date, total, and PDF/image file.",
-            "Portal posts to VendorInvoiceScan; status moves to Invoice Scanning with a scan job ID.",
+            "Start work / mark ready for invoice on approved orders.",
+            "Upload PDF invoice with actual labor hours → TMT vendor invoice scanning job.",
         ],
+        shots.get("vendor_invoice"),
+        400,
     )
-    if shots.get("invoice") and shots["invoice"].exists():
-        fit_image(c, shots["invoice"], LEFT, y, WIDTH, 430)
-    footer(c, f, 5, total)
-    c.showPage()
+
+    page_shot(
+        c,
+        f,
+        6,
+        total,
+        "5. Shop approvals",
+        "Fleet shop answers questions and approves or rejects estimates.",
+        [
+            "Operations shows questions open and estimates awaiting approval by TMT shop.",
+            "Approve/reject with notes that appear on the vendor order; vendor may then begin work.",
+        ],
+        shots.get("shop_approve"),
+        400,
+    )
+
+    page_shot(
+        c,
+        f,
+        7,
+        total,
+        "6. Vendor performance vs estimates & SRT",
+        "Shop monitoring of estimate accuracy and labor against standard repair times.",
+        [
+            "Invoice vs estimate variance %.",
+            "Estimated labor vs SRT % and actual labor vs SRT % when guide times exist.",
+            "On-time completion and average approval turnaround.",
+        ],
+        shots.get("shop_performance"),
+        400,
+    )
 
     c.save()
 
@@ -308,23 +312,27 @@ def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--out", required=True)
     parser.add_argument("--login")
-    parser.add_argument("--dashboard")
-    parser.add_argument("--shop-filter")
-    parser.add_argument("--orders")
-    parser.add_argument("--estimate")
-    parser.add_argument("--invoice")
+    parser.add_argument("--vendor-dashboard")
+    parser.add_argument("--vendor-estimate")
+    parser.add_argument("--vendor-invoice")
+    parser.add_argument("--shop-approve")
+    parser.add_argument("--shop-performance")
     args = parser.parse_args()
     out = Path(args.out)
     out.parent.mkdir(parents=True, exist_ok=True)
     shots = {
         "login": Path(args.login) if args.login else None,
-        "dashboard": Path(args.dashboard) if args.dashboard else None,
-        "shop_filter": Path(args.shop_filter) if args.shop_filter else None,
-        "orders": Path(args.orders) if args.orders else None,
-        "estimate": Path(args.estimate) if args.estimate else None,
-        "invoice": Path(args.invoice) if args.invoice else None,
+        "vendor_dashboard": Path(args.vendor_dashboard)
+        if args.vendor_dashboard
+        else None,
+        "vendor_estimate": Path(args.vendor_estimate) if args.vendor_estimate else None,
+        "vendor_invoice": Path(args.vendor_invoice) if args.vendor_invoice else None,
+        "shop_approve": Path(args.shop_approve) if args.shop_approve else None,
+        "shop_performance": Path(args.shop_performance)
+        if args.shop_performance
+        else None,
     }
-    build(out, {k: v for k, v in shots.items() if v})
+    build(out, shots)
     print(out)
 
 

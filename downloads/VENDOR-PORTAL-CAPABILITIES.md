@@ -1,38 +1,73 @@
 # Trimble Vendor Portal — capability summary
 
-Secure vendor workspace interfaced to **TMT Fleet Maintenance** via the Integration Toolkit.
+Secure vendor and shop workspace interfaced to **TMT Fleet Maintenance** via the Integration Toolkit.
 
 ## Security (required)
 
-Vendors must sign in before any orders, estimates, or invoices are available.
+Sign-in is required before any orders, estimates, approvals, or invoices are available.
 
-| Protocol | How it works |
-|----------|----------------|
-| **TMT vendor password** | Password assigned on the vendor record in TMT Vendor Master |
-| **Portal security token** | Alternate shared secret / one-time token from fleet security |
-| **Enterprise SSO (OIDC)** | Optional IdP when `OIDC_ISSUER` / `OIDC_CLIENT_ID` are configured |
+| Role | Protocol options |
+|------|------------------|
+| **Vendor** | TMT Vendor Master password, portal security token, or optional OIDC SSO |
+| **Shop** | Shop portal password / token (fleet operations staff) |
 
-API routes for shops, dashboard, orders, estimates, and invoices require a Bearer session. Orders are scoped to the signed-in vendor.
+API routes require a Bearer session. Vendor users only see their assigned orders; shop users can approve work and view performance.
 
-**Mock demo:** Vendor `VND-SPEEDCO` · password `TmtVendor!42` · token `PORTAL-SPEEDCO-DEMO`
+### Mock demo logins
 
-## Capabilities
+| Role | Account | Password |
+|------|---------|----------|
+| Vendor | `VND-SPEEDCO` | `TmtVendor!42` |
+| Shop (all shops) | `SHOP-ALL` | `ShopPortal!42` |
+| Shop (Dallas) | `SHOP-DAL01` | `ShopPortal!42` |
 
-1. **Post TMT vendor repair orders** assigned to the signed-in vendor (shop, unit, complaint, PO, authorized amount).
-2. **Receive and process repair estimates** — line-level labor/parts/tax; rejects totals above authorized amount (HTTP 417).
-3. **Upload final invoice** (PDF/image) and send to **TMT vendor invoice scanning** with scan job tracking.
-4. **Dashboarding** with filter by **TMT shop** — open workload, estimate queue, in-progress, invoice/scan pipeline, open value.
+## Vendor workspace (critical)
 
-## Branding
+What the repair vendor sees and does:
 
-Trimble Modus palette (Trimble Blue `#0063a3`, Yellow `#fbad26`, Gray `#252a2e`). Wordmark only; globe and triangle are not redrawn.
+1. **Assigned repair orders** from TMT, filterable by shop  
+2. **Ask clarifying questions** — threaded Q&A with the shop  
+3. **Submit repair estimates** — labor/parts lines and labor hours; rejected if over authorized amount (HTTP 417)  
+4. **Compare to standard repair time (SRT)** when the job has published guide hours  
+5. **Await shop approval** before work / invoice  
+6. **Start work** after approval; mark ready for invoice  
+7. **Upload final invoice** (PDF/image + actual labor hours) → **TMT vendor invoice scanning**
 
-## Run
+Lifecycle on each order: Assigned → Questions → Estimate → Approval → In progress → Invoice → Done.
+
+## Shop portal (critical)
+
+What fleet shop staff see and do:
+
+1. **Operations dashboard** — questions open, estimates awaiting approval, in progress, invoice pipeline (filter by TMT shop)  
+2. **Approvals** — answer vendor questions; approve or reject estimates with notes  
+3. **Vendor performance** monitoring:
+   - Invoice vs estimate variance %  
+   - Estimated labor vs SRT %  
+   - Actual labor vs SRT %  
+   - On-time completion %  
+   - Questions asked / average approval turnaround  
+4. **Post vendor repair orders** with optional SRT hours and source  
+
+## Documents in this package
+
+| File | Contents |
+|------|----------|
+| `Trimble-Vendor-Portal-Walkthrough.pdf` | Illustrated walkthrough (login, vendor lifecycle, shop approvals & performance) |
+| `Trimble-Vendor-Portal-Walkthrough.mp4` | Professionally narrated demo (~1:49) |
+| `Trimble-Vendor-Portal-Walkthrough.mp3` | Narration audio track |
+| `VENDOR-PORTAL-CAPABILITIES.md` | This summary |
+
+## Run locally
 
 ```bash
 npm run dev:vendor
 ```
 
 - UI http://127.0.0.1:5174 · API http://127.0.0.1:8790  
-- Walkthrough PDF: `downloads/Trimble-Vendor-Portal-Walkthrough.pdf`
-- Narrated demo video: `downloads/Trimble-Vendor-Portal-Walkthrough.mp4` (~1:52) + MP3 track
+- Branch: `cursor/vendor-portal-fccf`  
+- Repo: https://github.com/davewalters-png/Fuel-PWA  
+
+## Branding
+
+Trimble Modus palette (Trimble Blue `#0063a3`, Yellow `#fbad26`, Gray `#252a2e`). Wordmark only; globe and triangle are not redrawn.
