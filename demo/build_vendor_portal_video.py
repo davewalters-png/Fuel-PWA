@@ -74,7 +74,7 @@ def slide_title() -> Path:
     )
     d.text(
         (64, 370),
-        "Secure vendor ROs · Estimates · Invoice scanning · Shop dashboards",
+        "Secure vendor ROs · Estimates · AI invoice audit · Shop dashboards",
         font=font(22),
         fill=STEEL,
     )
@@ -121,12 +121,12 @@ def slide_capabilities() -> Path:
     d.text((64, 36), "TRIMBLE", font=font(20, True), fill=YELLOW)
     d.text((64, 72), "What the portal can do", font=font(40, True), fill=WHITE)
     items = [
-        "01   Secure vendor login with TMT credentials",
-        "02   Shop-filtered dashboard and open value",
-        "03   Assigned vendor repair orders from TMT",
-        "04   Submit repair estimates to TMT",
-        "05   Upload invoices to TMT invoice scanning",
-        "06   Post new vendor ROs to the signed-in vendor",
+        "01   Secure vendor / shop login with TMT credentials",
+        "02   Vendor questions, estimates, SRT, and approvals",
+        "03   Final invoice upload to TMT scanning",
+        "04   Manual AI invoice audit with recommendations",
+        "05   Shop operations and estimate approvals",
+        "06   Vendor performance vs estimates and SRT",
     ]
     y = 160
     for item in items:
@@ -152,13 +152,13 @@ def slide_close() -> Path:
     )
     d.text(
         (64, 410),
-        "Login  →  Shop dashboard  →  Estimate  →  Invoice scanning",
+        "Login  →  Estimate  →  Invoice  →  AI audit  →  Shop performance",
         font=font(22),
         fill=STEEL,
     )
     d.text(
         (64, H - 55),
-        "Integration Toolkit  ·  Order  ·  VendorEstimate  ·  VendorInvoiceScan",
+        "Integration Toolkit  ·  VendorEstimate  ·  VendorInvoiceScan  ·  InvoiceAudit",
         font=font(18),
         fill=WHITE,
     )
@@ -304,10 +304,21 @@ def build() -> None:
         focus="middle",
     )
     invoice = frame_capture(
-        CAPTURES / "06-invoice.png",
+        CAPTURES / "06-invoice.png"
+        if (CAPTURES / "06-invoice.png").exists()
+        else CAPTURES / "08-ai-audit-before.png",
         "Vendor invoice",
         "Upload final invoice → TMT scanning",
         "cap-invoice.png",
+        focus="middle",
+    )
+    ai_audit = frame_capture(
+        CAPTURES / "09-ai-audit-result.png"
+        if (CAPTURES / "09-ai-audit-result.png").exists()
+        else CAPTURES / "08-ai-audit-before.png",
+        "AI invoice audit",
+        "Manual parts · labor · duplicates · recommendations",
+        "cap-ai-audit.png",
         focus="middle",
     )
     shop_ops_path = (
@@ -343,6 +354,7 @@ def build() -> None:
         workflow,
         estimate,
         invoice,
+        ai_audit,
         shop_ops,
         shop_approve,
         performance,
@@ -350,6 +362,7 @@ def build() -> None:
     ]
 
     cue_starts = [c[0] for c in cues] if cues else []
+    # Map narration paragraphs to visual beats; last holds to audio end.
     chosen = [
         0.0,
         cue_starts[1] if len(cue_starts) > 1 else 9.5,
@@ -357,11 +370,12 @@ def build() -> None:
         cue_starts[3] if len(cue_starts) > 3 else 19.6,
         cue_starts[4] if len(cue_starts) > 4 else 35.0,
         cue_starts[5] if len(cue_starts) > 5 else 43.7,
-        cue_starts[7] if len(cue_starts) > 7 else 54.8,
-        cue_starts[8] if len(cue_starts) > 8 else 65.2,
-        cue_starts[9] if len(cue_starts) > 9 else 73.6,
-        cue_starts[10] if len(cue_starts) > 10 else 81.4,
-        cue_starts[11] if len(cue_starts) > 11 else 94.5,
+        cue_starts[6] if len(cue_starts) > 6 else 54.8,
+        cue_starts[7] if len(cue_starts) > 7 else 65.2,
+        cue_starts[8] if len(cue_starts) > 8 else 73.6,
+        cue_starts[9] if len(cue_starts) > 9 else 81.4,
+        cue_starts[10] if len(cue_starts) > 10 else 94.5,
+        cue_starts[11] if len(cue_starts) > 11 else 108.0,
     ]
     timeline: list[tuple[float, float, Path]] = []
     for i, vis in enumerate(visuals):

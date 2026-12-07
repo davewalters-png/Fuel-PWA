@@ -113,7 +113,7 @@ def draw_bullets(
     for item in items:
         lines = wrap(item, f["r"], size, WIDTH - 14)
         c.circle(LEFT + 3, y + 2, 1.6, fill=1, stroke=0)
-        for i, line in enumerate(lines):
+        for line in lines:
             c.drawString(LEFT + 12, y, line)
             y -= size + 2
         y -= 4
@@ -162,14 +162,13 @@ def page_shot(
 def build(pdf_path: Path, shots: dict[str, Path | None]) -> None:
     f = fonts()
     c = canvas.Canvas(str(pdf_path), pagesize=letter)
-    total = 7
+    total = 8
 
-    # Page 1 — Capability summary
     y = header(
         c,
         f,
         "What the Vendor Portal can do",
-        "Vendor repair lifecycle and shop performance monitoring for TMT Fleet Maintenance.",
+        "Vendor repair lifecycle, optional AI invoice audit, and shop performance monitoring for TMT Fleet Maintenance.",
     )
     c.setFillColor(BLUE_DARK)
     c.setFont(f["b"], 11)
@@ -184,6 +183,7 @@ def build(pdf_path: Path, shots: dict[str, Path | None]) -> None:
             "Ask clarifying questions on an assigned repair order (threaded Q&A).",
             "Submit estimates with labor hours; compare to standard repair time (SRT) when published.",
             "Await shop approval; start work only after approval; upload final invoice to TMT scanning.",
+            "Optionally select AI invoice audit on upload (never automatic).",
         ],
     )
     c.setFillColor(BLUE_DARK)
@@ -197,6 +197,7 @@ def build(pdf_path: Path, shots: dict[str, Path | None]) -> None:
         [
             "Operations dashboard filtered by TMT shop (questions, approvals, invoice pipeline).",
             "Approve or reject vendor estimates; answer vendor questions with notes.",
+            "Manually run AI invoice audit for parts pricing, regional labor, duplicates, and recommendations.",
             "Vendor performance: invoice vs estimate, estimated/actual labor vs SRT, on-time %, approval turnaround.",
         ],
     )
@@ -269,9 +270,10 @@ def build(pdf_path: Path, shots: dict[str, Path | None]) -> None:
         [
             "Start work / mark ready for invoice on approved orders.",
             "Upload PDF invoice with actual labor hours → TMT vendor invoice scanning job.",
+            "Optional checkbox: Also run AI invoice audit on upload.",
         ],
         shots.get("vendor_invoice"),
-        400,
+        380,
     )
 
     page_shot(
@@ -279,7 +281,24 @@ def build(pdf_path: Path, shots: dict[str, Path | None]) -> None:
         f,
         6,
         total,
-        "5. Shop approvals",
+        "5. AI invoice audit (manual)",
+        "Opt-in review of parts pricing, regional labor, duplicates, and payment recommendations.",
+        [
+            "Run from order detail (shop or vendor) or select on invoice upload — never automatic.",
+            "Checks parts vs regional/OEM ceilings, labor vs regional index and SRT, duplicate parts, estimate/authorization gaps.",
+            "Returns verdict (Approve / Approve with exceptions / Hold for correction), open amount, findings, and recommendations.",
+            "Demo order VRO-09991 is seeded with duplicate and pricing findings for walkthrough.",
+        ],
+        shots.get("ai_audit"),
+        360,
+    )
+
+    page_shot(
+        c,
+        f,
+        7,
+        total,
+        "6. Shop approvals",
         "Fleet shop answers questions and approves or rejects estimates.",
         [
             "Operations shows questions open and estimates awaiting approval by TMT shop.",
@@ -292,9 +311,9 @@ def build(pdf_path: Path, shots: dict[str, Path | None]) -> None:
     page_shot(
         c,
         f,
-        7,
+        8,
         total,
-        "6. Vendor performance vs estimates & SRT",
+        "7. Vendor performance vs estimates & SRT",
         "Shop monitoring of estimate accuracy and labor against standard repair times.",
         [
             "Invoice vs estimate variance %.",
@@ -315,6 +334,7 @@ def main() -> None:
     parser.add_argument("--vendor-dashboard")
     parser.add_argument("--vendor-estimate")
     parser.add_argument("--vendor-invoice")
+    parser.add_argument("--ai-audit")
     parser.add_argument("--shop-approve")
     parser.add_argument("--shop-performance")
     args = parser.parse_args()
@@ -327,6 +347,7 @@ def main() -> None:
         else None,
         "vendor_estimate": Path(args.vendor_estimate) if args.vendor_estimate else None,
         "vendor_invoice": Path(args.vendor_invoice) if args.vendor_invoice else None,
+        "ai_audit": Path(args.ai_audit) if args.ai_audit else None,
         "shop_approve": Path(args.shop_approve) if args.shop_approve else None,
         "shop_performance": Path(args.shop_performance)
         if args.shop_performance
