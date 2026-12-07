@@ -9,6 +9,7 @@ import {
   createTmtClientFromEnv,
   InvoiceUploadSchema,
   OrderMessageSchema,
+  RunInvoiceAuditSchema,
   SubmitEstimateSchema,
   type VendorSession,
 } from "@tmt-fueling/tmt-client";
@@ -78,6 +79,7 @@ app.get("/api/health", async (_req, res) => {
       "estimate-submission",
       "estimate-approval",
       "invoice-scanning",
+      "ai-invoice-audit",
       "shop-dashboard",
       "vendor-performance",
     ],
@@ -415,6 +417,44 @@ app.post("/api/orders/:orderId/invoice", requireAuth, async (req, res) => {
     });
   }
 });
+
+app.post(
+  "/api/orders/:orderId/invoice-audit",
+  requireAuth,
+  async (req, res) => {
+    try {
+      const session = (req as AuthedRequest).vendorSession!;
+      const existing = await client.getVendorOrder(req.params.orderId);
+      if (
+        session.portalRole === "vendor" &&
+        existing.vendorId !== session.vendorId
+      ) {
+        res.status(403).json({ error: "Order is not assigned to this vendor" });
+        return;
+      }
+      const body = RunInvoiceAuditSchema.parse({
+        ...req.body,
+        orderId: req.params.orderId,
+      });
+      const result = await client.runInvoiceAudit({
+        ...body,
+        requestedBy: `${session.portalRole}:${session.vendorName}`,
+      });
+      res.json({
+        ...result,
+        mock: client.isMock,
+      });
+    } catch (err) {
+      if (err && typeof err === "object" && "issues" in err) {
+        res.status(400).json({ error: "Validation failed", details: err });
+        return;
+      }
+      const message = err instanceof Error ? err.message : String(err);
+      const status = message.includes("no invoice") ? 409 : 502;
+      res.status(status).json({ error: message });
+    }
+  },
+);
 
 app.get("/api/dashboard", requireAuth, async (req, res) => {
   try {

@@ -17,21 +17,28 @@ import {
   ApprovalDecisionSchema,
   InvoiceUploadSchema,
   OrderMessageSchema,
+  RunInvoiceAuditSchema,
   SubmitEstimateSchema,
   type ApprovalDecisionInput,
   type CreateVendorOrderInput,
   type DashboardSummary,
   type EstimateResult,
+  type InvoiceAuditResult,
   type InvoiceScanResult,
   type InvoiceUploadInput,
   type OrderMessage,
   type OrderMessageInput,
+  type RunInvoiceAuditInput,
   type SubmitEstimateInput,
   type TmtShop,
   type VendorPerformanceRow,
   type VendorRepairOrder,
   type VendorRoStatus,
 } from "./vendor-types.js";
+import {
+  maybeEnrichAuditNarrative,
+  runDeterministicInvoiceAudit,
+} from "./vendor-invoice-audit.js";
 import {
   mockApproveEstimate,
   mockCreateVendorOrder,
@@ -41,6 +48,7 @@ import {
   mockListVendorOrders,
   mockMarkInvoicePending,
   mockPostMessage,
+  mockRunInvoiceAudit,
   mockStartWork,
   mockSubmitEstimate,
   mockUploadInvoice,
@@ -408,6 +416,7 @@ export class TmtClient {
       FileContentBase64: parsed.fileContentBase64,
       Notes: parsed.notes,
       Target: "VendorInvoiceScanning",
+      RunAiAudit: Boolean(parsed.runAiAudit),
     };
 
     const raw = await this.request(
@@ -416,6 +425,16 @@ export class TmtClient {
       payload,
     );
     const scanJobId = extractScanJobId(raw) ?? `SCAN-${Date.now()}`;
+    if (parsed.runAiAudit) {
+      try {
+        await this.runInvoiceAudit({
+          orderId: parsed.orderId,
+          enrichWithLlm: true,
+        });
+      } catch {
+        // Scan still succeeds even if optional audit fails.
+      }
+    }
     return {
       success: true,
       mock: false,
@@ -423,9 +442,47 @@ export class TmtClient {
       scanJobId,
       status: "InvoiceScanning",
       scanStatus: "Queued",
-      message: `Invoice sent to TMT vendor invoice scanning (${scanJobId})`,
+      message: parsed.runAiAudit
+        ? `Invoice sent to TMT scanning with AI audit (${scanJobId})`
+        : `Invoice sent to TMT vendor invoice scanning (${scanJobId})`,
       tmtPayload: { ...payload, FileContentBase64: "[omitted]" },
       rawResponse: raw,
+    };
+  }
+
+  async runInvoiceAudit(
+    input: RunInvoiceAuditInput & { requestedBy?: string },
+  ): Promise<{ order: VendorRepairOrder; audit: InvoiceAuditResult }> {
+    const parsed = RunInvoiceAuditSchema.parse(input);
+    if (this.isMock) {
+      return mockRunInvoiceAudit({ ...parsed, requestedBy: input.requestedBy });
+    }
+
+    const order = await this.getVendorOrder(parsed.orderId);
+    let audit = runDeterministicInvoiceAudit(order, {
+      lines: parsed.lines,
+      requestedBy: input.requestedBy,
+    });
+    if (parsed.enrichWithLlm !== false) {
+      audit = await maybeEnrichAuditNarrative(audit, order);
+    }
+
+    try {
+      await this.request(
+        "POST",
+        `/Fleet_ServiceCenter/Order/${encodeURIComponent(parsed.orderId)}/InvoiceAudit`,
+        {
+          Audit: audit,
+          RequestedBy: input.requestedBy,
+        },
+      );
+    } catch {
+      // Persist best-effort; portal still returns the audit result.
+    }
+
+    return {
+      order: { ...order, invoiceAudit: audit },
+      audit,
     };
   }
 

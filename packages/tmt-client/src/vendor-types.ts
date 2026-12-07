@@ -25,6 +25,7 @@ export const EstimateLineSchema = z.object({
   unitPrice: z.number().nonnegative(),
   /** Labor hours when lineType is Labor (quantity may also be hours) */
   laborHours: z.number().nonnegative().optional(),
+  partNumber: z.string().max(64).optional(),
   vmrsCode: z.string().max(20).optional(),
   notes: z.string().max(1000).optional(),
 });
@@ -60,9 +61,77 @@ export const InvoiceUploadSchema = z.object({
     .or(z.literal("image/png"))
     .or(z.literal("image/jpeg")),
   notes: z.string().max(2000).optional(),
+  /** When true, run AI invoice audit after queueing the scan (manual opt-in). */
+  runAiAudit: z.boolean().optional().default(false),
 });
 
 export type InvoiceUploadInput = z.infer<typeof InvoiceUploadSchema>;
+
+export const RunInvoiceAuditSchema = z.object({
+  orderId: z.string().min(1),
+  /** Optional billed lines override; defaults to estimate/invoice lines on the order */
+  lines: z.array(EstimateLineSchema).optional(),
+  enrichWithLlm: z.boolean().optional().default(true),
+});
+
+export type RunInvoiceAuditInput = z.infer<typeof RunInvoiceAuditSchema>;
+
+export const InvoiceAuditFindingSchema = z.object({
+  findingId: z.string(),
+  category: z.enum([
+    "parts_pricing",
+    "labor_region",
+    "labor_srt",
+    "duplicate_parts",
+    "estimate_variance",
+    "authorization",
+    "other",
+  ]),
+  severity: z.enum(["info", "low", "medium", "high"]),
+  title: z.string(),
+  detail: z.string(),
+  amountImpact: z.number().optional(),
+  lineRef: z.string().optional(),
+  evidence: z.array(z.string()).optional(),
+});
+
+export type InvoiceAuditFinding = z.infer<typeof InvoiceAuditFindingSchema>;
+
+export const InvoiceAuditRecommendationSchema = z.object({
+  recommendationId: z.string(),
+  priority: z.enum(["low", "medium", "high"]),
+  action: z.string(),
+  relatedFindingIds: z.array(z.string()).optional(),
+});
+
+export type InvoiceAuditRecommendation = z.infer<
+  typeof InvoiceAuditRecommendationSchema
+>;
+
+export const InvoiceAuditResultSchema = z.object({
+  auditId: z.string(),
+  orderId: z.string(),
+  invoiceNumber: z.string().optional(),
+  createdAt: z.string(),
+  requestedBy: z.string().optional(),
+  engine: z.enum(["rules+ai-assist", "openai", "rules"]),
+  mock: z.boolean(),
+  verdict: z.enum([
+    "Approve for payment",
+    "Approve with exceptions",
+    "Hold for correction",
+  ]),
+  openAmount: z.number(),
+  region: z.string().optional(),
+  regionalLaborRate: z.number().optional(),
+  summary: z.string(),
+  findings: z.array(InvoiceAuditFindingSchema),
+  recommendations: z.array(InvoiceAuditRecommendationSchema),
+  checksRun: z.array(z.string()),
+  checksSkipped: z.array(z.string()),
+});
+
+export type InvoiceAuditResult = z.infer<typeof InvoiceAuditResultSchema>;
 
 export const OrderMessageSchema = z.object({
   orderId: z.string().min(1),
@@ -134,6 +203,8 @@ export interface VendorRepairOrder {
   invoiceSubmittedAt?: string;
   invoiceScanJobId?: string;
   invoiceScanStatus?: "Queued" | "Processing" | "Completed" | "Failed";
+  /** Latest manually requested AI invoice audit, when run */
+  invoiceAudit?: InvoiceAuditResult;
   messages?: OrderMessage[];
   openQuestionCount?: number;
   lastUpdatedAt: string;

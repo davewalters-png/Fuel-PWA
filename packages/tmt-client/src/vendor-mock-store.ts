@@ -3,17 +3,24 @@ import type {
   ApprovalDecisionInput,
   CreateVendorOrderInput,
   DashboardSummary,
+  EstimateLine,
   EstimateResult,
+  InvoiceAuditResult,
   InvoiceScanResult,
   InvoiceUploadInput,
   OrderMessage,
   OrderMessageInput,
+  RunInvoiceAuditInput,
   SubmitEstimateInput,
   TmtShop,
   VendorPerformanceRow,
   VendorRepairOrder,
   VendorRoStatus,
 } from "./vendor-types.js";
+import {
+  maybeEnrichAuditNarrative,
+  runDeterministicInvoiceAudit,
+} from "./vendor-invoice-audit.js";
 
 export const MOCK_SHOPS: TmtShop[] = [
   { shopId: "DAL-01", name: "Dallas Central Shop", region: "Southwest" },
@@ -329,6 +336,47 @@ const seedOrders: VendorRepairOrder[] = [
     vendorEstimate: 4120,
     estimatedLaborHours: 9.0,
     estimateSubmittedAt: daysAgo(16),
+    estimateLines: [
+      {
+        lineNumber: 1,
+        description: "Fifth-wheel rebuild labor",
+        lineType: "Labor",
+        quantity: 9.5,
+        unitPrice: 175,
+        laborHours: 9.5,
+      },
+      {
+        lineNumber: 2,
+        description: "Fifth-wheel rebuild kit",
+        lineType: "Parts",
+        partNumber: "FW-KIT-450",
+        quantity: 1,
+        unitPrice: 820,
+      },
+      {
+        lineNumber: 3,
+        description: "King pin bushing set",
+        lineType: "Parts",
+        partNumber: "KP-BUSH-12",
+        quantity: 1,
+        unitPrice: 88,
+      },
+      {
+        lineNumber: 4,
+        description: "King pin bushing set (extra)",
+        lineType: "Parts",
+        partNumber: "KP-BUSH-12",
+        quantity: 1,
+        unitPrice: 88,
+      },
+      {
+        lineNumber: 5,
+        description: "Shop supplies",
+        lineType: "Misc",
+        quantity: 1,
+        unitPrice: 45,
+      },
+    ] satisfies EstimateLine[],
     approvalStatus: "Approved",
     approvedAt: daysAgo(15),
     approvedBy: "J. Ramirez (DAL Shop)",
@@ -393,6 +441,31 @@ const seedOrders: VendorRepairOrder[] = [
     vendorEstimate: 1180,
     estimatedLaborHours: 2.5,
     estimateSubmittedAt: daysAgo(33),
+    estimateLines: [
+      {
+        lineNumber: 1,
+        description: "Alternator R&R labor",
+        lineType: "Labor",
+        quantity: 3.1,
+        unitPrice: 168,
+        laborHours: 3.1,
+      },
+      {
+        lineNumber: 2,
+        description: "Alternator 24V",
+        lineType: "Parts",
+        partNumber: "ALT-24V-160",
+        quantity: 1,
+        unitPrice: 495,
+      },
+      {
+        lineNumber: 3,
+        description: "Belt / hardware",
+        lineType: "Parts",
+        quantity: 1,
+        unitPrice: 42,
+      },
+    ] satisfies EstimateLine[],
     approvalStatus: "Approved",
     approvedAt: daysAgo(32),
     approvedBy: "J. Ramirez (DAL Shop)",
@@ -692,6 +765,11 @@ export function mockUploadInvoice(
   order.invoiceScanJobId = scanJobId;
   order.invoiceScanStatus = "Processing";
   order.status = "InvoiceScanning";
+  if (input.runAiAudit) {
+    order.invoiceAudit = runDeterministicInvoiceAudit(order, {
+      requestedBy: "vendor-upload",
+    });
+  }
   touch(order);
 
   const tmtPayload = {
@@ -705,6 +783,7 @@ export function mockUploadInvoice(
     ContentLength: Math.round((input.fileContentBase64.length * 3) / 4),
     Target: "VendorInvoiceScanning",
     Notes: input.notes,
+    RunAiAudit: Boolean(input.runAiAudit),
   };
 
   return {
@@ -714,7 +793,9 @@ export function mockUploadInvoice(
     scanJobId,
     status: order.status,
     scanStatus: "Processing",
-    message: `Invoice ${input.invoiceNumber} queued for TMT vendor invoice scanning`,
+    message: input.runAiAudit
+      ? `Invoice ${input.invoiceNumber} queued for TMT scanning; AI audit attached`
+      : `Invoice ${input.invoiceNumber} queued for TMT vendor invoice scanning`,
     extractedFields: {
       invoiceNumber: input.invoiceNumber,
       invoiceTotal: input.invoiceTotal,
@@ -722,8 +803,40 @@ export function mockUploadInvoice(
       vendorName: order.vendorName,
     },
     tmtPayload,
-    rawResponse: { scanJobId, status: "Queued" },
+    rawResponse: {
+      scanJobId,
+      status: "Queued",
+      auditId: order.invoiceAudit?.auditId,
+    },
   };
+}
+
+export async function mockRunInvoiceAudit(
+  input: RunInvoiceAuditInput & { requestedBy?: string },
+): Promise<{ order: VendorRepairOrder; audit: InvoiceAuditResult }> {
+  const order = findOrder(input.orderId);
+  const hasInvoiceSignal =
+    Boolean(order.invoiceNumber) ||
+    order.invoiceTotal != null ||
+    order.vendorEstimate != null ||
+    Boolean(order.estimateLines?.length) ||
+    Boolean(input.lines?.length);
+  if (!hasInvoiceSignal) {
+    throw new Error(
+      `Order ${order.orderId} has no invoice, estimate, or line items to audit`,
+    );
+  }
+
+  let audit = runDeterministicInvoiceAudit(order, {
+    lines: input.lines,
+    requestedBy: input.requestedBy,
+  });
+  if (input.enrichWithLlm !== false) {
+    audit = await maybeEnrichAuditNarrative(audit, order);
+  }
+  order.invoiceAudit = audit;
+  touch(order);
+  return { order: withMeta(order), audit };
 }
 
 export function mockDashboard(shopId?: string): DashboardSummary[] {

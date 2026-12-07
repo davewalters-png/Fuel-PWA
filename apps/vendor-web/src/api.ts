@@ -264,6 +264,7 @@ export async function uploadInvoice(
     fileContentBase64: string;
     contentType: string;
     notes?: string;
+    runAiAudit?: boolean;
   },
 ) {
   return json(
@@ -272,6 +273,25 @@ export async function uploadInvoice(
       headers: authHeaders({ "Content-Type": "application/json" }),
       body: JSON.stringify(body),
     }),
+  );
+}
+
+export async function runInvoiceAudit(
+  orderId: string,
+  body?: { enrichWithLlm?: boolean },
+) {
+  return json<{
+    order: import("./types").VendorRepairOrder;
+    audit: import("./types").InvoiceAuditResult;
+  }>(
+    await fetch(
+      `/api/orders/${encodeURIComponent(orderId)}/invoice-audit`,
+      {
+        method: "POST",
+        headers: authHeaders({ "Content-Type": "application/json" }),
+        body: JSON.stringify(body ?? { enrichWithLlm: true }),
+      },
+    ),
   );
 }
 

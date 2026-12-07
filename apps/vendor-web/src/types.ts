@@ -24,8 +24,56 @@ export interface EstimateLine {
   quantity: number;
   unitPrice: number;
   laborHours?: number;
+  partNumber?: string;
   vmrsCode?: string;
   notes?: string;
+}
+
+export interface InvoiceAuditFinding {
+  findingId: string;
+  category:
+    | "parts_pricing"
+    | "labor_region"
+    | "labor_srt"
+    | "duplicate_parts"
+    | "estimate_variance"
+    | "authorization"
+    | "other";
+  severity: "info" | "low" | "medium" | "high";
+  title: string;
+  detail: string;
+  amountImpact?: number;
+  lineRef?: string;
+  evidence?: string[];
+}
+
+export interface InvoiceAuditRecommendation {
+  recommendationId: string;
+  priority: "low" | "medium" | "high";
+  action: string;
+  relatedFindingIds?: string[];
+}
+
+export interface InvoiceAuditResult {
+  auditId: string;
+  orderId: string;
+  invoiceNumber?: string;
+  createdAt: string;
+  requestedBy?: string;
+  engine: "rules+ai-assist" | "openai" | "rules";
+  mock: boolean;
+  verdict:
+    | "Approve for payment"
+    | "Approve with exceptions"
+    | "Hold for correction";
+  openAmount: number;
+  region?: string;
+  regionalLaborRate?: number;
+  summary: string;
+  findings: InvoiceAuditFinding[];
+  recommendations: InvoiceAuditRecommendation[];
+  checksRun: string[];
+  checksSkipped: string[];
 }
 
 export interface OrderMessage {
@@ -73,6 +121,7 @@ export interface VendorRepairOrder {
   invoiceSubmittedAt?: string;
   invoiceScanJobId?: string;
   invoiceScanStatus?: "Queued" | "Processing" | "Completed" | "Failed";
+  invoiceAudit?: InvoiceAuditResult;
   messages?: OrderMessage[];
   openQuestionCount?: number;
   lastUpdatedAt: string;

@@ -16,6 +16,7 @@ import {
   postOrderMessage,
   postVendorOrder,
   readyForInvoice,
+  runInvoiceAudit,
   startWork,
   submitEstimate,
   uploadInvoice,
@@ -26,6 +27,7 @@ import type {
   DashboardSummary,
   EstimateLine,
   HealthStatus,
+  InvoiceAuditResult,
   OrderMessage,
   PortalRole,
   TmtShop,
@@ -280,6 +282,7 @@ export function App() {
   const [invoiceFile, setInvoiceFile] = useState<File | null>(null);
   const [invoiceNotes, setInvoiceNotes] = useState("");
   const [actualLaborHours, setActualLaborHours] = useState("");
+  const [runAiAuditOnUpload, setRunAiAuditOnUpload] = useState(false);
 
   const [approvalNotes, setApprovalNotes] = useState("");
 
@@ -564,6 +567,7 @@ export function App() {
         fileContentBase64,
         contentType: invoiceFile.type || "application/pdf",
         notes: invoiceNotes || undefined,
+        runAiAudit: runAiAuditOnUpload,
       })) as { success: boolean; message: string; scanJobId?: string };
 
       setToast({
@@ -574,6 +578,7 @@ export function App() {
       });
       if (result.success) {
         setInvoiceFile(null);
+        setRunAiAuditOnUpload(false);
         await reloadSelected(selected.orderId);
       }
     } catch (err) {
@@ -628,6 +633,26 @@ export function App() {
     }
   }
 
+  async function onRunAiInvoiceAudit() {
+    if (!selected) return;
+    setBusy(true);
+    setToast(null);
+    try {
+      const result = await runInvoiceAudit(selected.orderId, {
+        enrichWithLlm: true,
+      });
+      setSelected(result.order);
+      showOk(
+        `${result.audit.verdict} · open ${money(result.audit.openAmount)} (${result.audit.auditId})`,
+      );
+      await refreshLists(shopId);
+    } catch (err) {
+      showErr(err);
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function onDecide(decision: "approve" | "reject") {
     if (!selected) return;
     setBusy(true);
@@ -658,11 +683,77 @@ export function App() {
     return ((hours - srt) / srt) * 100;
   }
 
+  function renderAuditPanel(audit: InvoiceAuditResult) {
+    return (
+      <div className="audit-result">
+        <div className="audit-header">
+          <span
+            className={
+              audit.verdict === "Hold for correction"
+                ? "badge badge-danger"
+                : audit.verdict === "Approve with exceptions"
+                  ? "badge badge-warn"
+                  : "badge badge-ok"
+            }
+          >
+            {audit.verdict}
+          </span>
+          <span className="muted">
+            {audit.auditId} · open {money(audit.openAmount)}
+            {audit.region
+              ? ` · ${audit.region} labor index ${money(audit.regionalLaborRate)}/hr`
+              : ""}
+          </span>
+        </div>
+        <p className="audit-summary">{audit.summary}</p>
+        {audit.findings.length > 0 && (
+          <ul className="audit-findings">
+            {audit.findings.map((f) => (
+              <li key={f.findingId} className={`severity-${f.severity}`}>
+                <strong>{f.title}</strong>
+                {f.amountImpact != null && f.amountImpact > 0
+                  ? ` · ${money(f.amountImpact)}`
+                  : ""}
+                <div className="muted">{f.detail}</div>
+              </li>
+            ))}
+          </ul>
+        )}
+        {audit.recommendations.length > 0 && (
+          <>
+            <h3 className="audit-rec-title">Recommendations</h3>
+            <ol className="audit-recs">
+              {audit.recommendations.map((r) => (
+                <li key={r.recommendationId}>
+                  <span className={`prio prio-${r.priority}`}>{r.priority}</span>{" "}
+                  {r.action}
+                </li>
+              ))}
+            </ol>
+          </>
+        )}
+        {audit.checksSkipped.length > 0 && (
+          <p className="muted audit-limits">
+            Not scored: {audit.checksSkipped.slice(0, 4).join("; ")}
+            {audit.checksSkipped.length > 4 ? "…" : ""}
+          </p>
+        )}
+      </div>
+    );
+  }
+
   function renderOrderDetail() {
     if (!selected) return null;
     const srt = selected.standardRepairHours;
     const estLabor = selected.estimatedLaborHours ?? laborHoursPreview;
     const srtVar = srtCompare(estLabor, srt);
+    const canRunAiAudit =
+      Boolean(selected.invoiceNumber) ||
+      selected.invoiceTotal != null ||
+      Boolean(selected.estimateLines?.length) ||
+      ["InvoicePending", "InvoiceSubmitted", "InvoiceScanning", "Closed"].includes(
+        selected.status,
+      );
 
     return (
       <div className="stack">
@@ -782,8 +873,54 @@ export function App() {
                 Mark ready for invoice
               </button>
             )}
+            {canRunAiAudit && (
+              <button
+                type="button"
+                className="btn btn-primary"
+                disabled={busy}
+                onClick={() => void onRunAiInvoiceAudit()}
+              >
+                Run AI invoice audit
+              </button>
+            )}
           </div>
         </section>
+
+        {(canRunAiAudit || selected.invoiceAudit) && (
+          <section className="panel">
+            <h2>AI invoice audit</h2>
+            <p className="lead">
+              Manually selected review of parts pricing, regional labor variance,
+              duplicate parts, estimate/authorization gaps, and recommended
+              actions. Not run automatically.
+            </p>
+            {!selected.invoiceAudit && (
+              <div className="form-actions">
+                <button
+                  type="button"
+                  className="btn btn-primary"
+                  disabled={busy}
+                  onClick={() => void onRunAiInvoiceAudit()}
+                >
+                  Run AI audit now
+                </button>
+              </div>
+            )}
+            {selected.invoiceAudit && renderAuditPanel(selected.invoiceAudit)}
+            {selected.invoiceAudit && (
+              <div className="form-actions">
+                <button
+                  type="button"
+                  className="btn btn-ghost"
+                  disabled={busy}
+                  onClick={() => void onRunAiInvoiceAudit()}
+                >
+                  Re-run AI audit
+                </button>
+              </div>
+            )}
+          </section>
+        )}
 
         <section className="panel">
           <h2>Questions &amp; answers</h2>
@@ -1074,6 +1211,18 @@ export function App() {
                   onChange={(e) => setInvoiceNotes(e.target.value)}
                 />
               </div>
+              <label className="check-row" htmlFor="inv-ai-audit">
+                <input
+                  id="inv-ai-audit"
+                  type="checkbox"
+                  checked={runAiAuditOnUpload}
+                  onChange={(e) => setRunAiAuditOnUpload(e.target.checked)}
+                />
+                <span>
+                  Also run AI invoice audit (parts pricing, regional labor,
+                  duplicates, recommendations)
+                </span>
+              </label>
               <div className="form-actions">
                 <button
                   type="submit"

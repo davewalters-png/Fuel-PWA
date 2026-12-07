@@ -1,3 +1,20 @@
+## AI invoice audit (manual)
+
+Shop or vendor can **manually** run an AI invoice audit on an order with an invoice or estimate lines. It is never automatic.
+
+Checks:
+- Parts pricing vs demo OEM/dealer / regional ceilings
+- Labor rate vs regional index (±12%)
+- Labor hours vs SRT (±12%)
+- Duplicate part numbers
+- Invoice vs approved estimate variance
+- Invoice vs authorized / PO amount
+
+Returns a verdict (**Approve for payment** / **Approve with exceptions** / **Hold for correction**), open amount, findings, and recommendations. Optional LLM narrative polish when `OPENAI_API_KEY` is set.
+
+**How:** order detail → **Run AI invoice audit**, or check **Also run AI invoice audit** on vendor invoice upload.
+
+
 # Trimble Vendor Portal — capability summary
 
 Secure vendor and shop workspace interfaced to **TMT Fleet Maintenance** via the Integration Toolkit.
