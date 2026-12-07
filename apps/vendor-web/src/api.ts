@@ -264,7 +264,6 @@ export async function uploadInvoice(
     fileContentBase64: string;
     contentType: string;
     notes?: string;
-    runAiAudit?: boolean;
   },
 ) {
   return json(

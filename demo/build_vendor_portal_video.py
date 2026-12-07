@@ -124,7 +124,7 @@ def slide_capabilities() -> Path:
         "01   Secure vendor / shop login with TMT credentials",
         "02   Vendor questions, estimates, SRT, and approvals",
         "03   Final invoice upload to TMT scanning",
-        "04   Manual AI invoice audit with recommendations",
+        "04   Shop-only AI invoice audit with recommendations",
         "05   Shop operations and estimate approvals",
         "06   Vendor performance vs estimates and SRT",
     ]
@@ -316,8 +316,8 @@ def build() -> None:
         CAPTURES / "09-ai-audit-result.png"
         if (CAPTURES / "09-ai-audit-result.png").exists()
         else CAPTURES / "08-ai-audit-before.png",
-        "AI invoice audit",
-        "Manual parts · labor · duplicates · recommendations",
+        "Shop AI invoice audit",
+        "Shop-only · parts · labor · duplicates · recommendations",
         "cap-ai-audit.png",
         focus="middle",
     )

@@ -1,5 +1,5 @@
 /**
- * Capture AI invoice audit screens for PDF/video refresh.
+ * Capture shop-only AI invoice audit screens for PDF/video refresh.
  */
 import fs from "node:fs";
 import path from "node:path";
@@ -44,23 +44,6 @@ async function clickText(page, re) {
   if (!ok) throw new Error(`No clickable match for ${re}`);
 }
 
-async function login(page, { role, id, password }) {
-  if (role === "shop") {
-    await clickText(page, /^Shop portal$/);
-  } else {
-    await clickText(page, /^Vendor workspace$/);
-  }
-  await new Promise((r) => setTimeout(r, 200));
-  await fill(page, "#vendor-id", id);
-  await fill(page, "#vendor-secret", password);
-  await clickText(page, /^Sign in$/);
-  await page.waitForFunction(
-    () => /Sign out/i.test(document.body.innerText),
-    { timeout: 25000 },
-  );
-  await new Promise((r) => setTimeout(r, 800));
-}
-
 async function main() {
   const browser = await puppeteer.launch({
     headless: "new",
@@ -74,30 +57,34 @@ async function main() {
   await page.waitForSelector("#vendor-id", { timeout: 30000 });
   await shot(page, "01-login");
 
-  await login(page, {
-    role: "vendor",
-    id: "VND-SPEEDCO",
-    password: "TmtVendor!42",
-  });
-  await shot(page, "02-dashboard");
+  await clickText(page, /^Shop portal$/);
+  await new Promise((r) => setTimeout(r, 200));
+  await fill(page, "#vendor-id", "SHOP-ALL");
+  await fill(page, "#vendor-secret", "ShopPortal!42");
+  await clickText(page, /^Sign in$/);
+  await page.waitForFunction(
+    () => /Sign out|Invoice audit/i.test(document.body.innerText),
+    { timeout: 25000 },
+  );
+  await new Promise((r) => setTimeout(r, 900));
+  await shot(page, "02b-shop-ops");
 
-  await clickText(page, /^Repair orders$/);
+  await clickText(page, /Invoice audit/);
   await new Promise((r) => setTimeout(r, 700));
-  await shot(page, "04-orders");
+  await shot(page, "08-ai-audit-before");
 
   await page.evaluate(() => {
     const btn = [...document.querySelectorAll("button")].find(
       (b) => (b.textContent || "").trim() === "VRO-09991",
     );
-    if (!btn) throw new Error("VRO-09991 button missing");
+    if (!btn) throw new Error("VRO-09991 missing from invoice audit queue");
     btn.click();
   });
   await page.waitForFunction(
-    () => /Fifth-wheel|AI invoice audit|Run AI/i.test(document.body.innerText),
+    () => /AI invoice audit|Run AI/i.test(document.body.innerText),
     { timeout: 20000 },
   );
   await new Promise((r) => setTimeout(r, 500));
-  await shot(page, "08-ai-audit-before");
 
   await page.evaluate(() => {
     const btn = [...document.querySelectorAll("button")].find((b) =>
@@ -126,15 +113,6 @@ async function main() {
     path.join(OUT, "09-ai-audit-result.png"),
     path.join(ART, "e2e_ai_invoice_audit.png"),
   );
-
-  await clickText(page, /^Sign out$/);
-  await page.waitForSelector("#vendor-id", { timeout: 15000 });
-  await login(page, {
-    role: "shop",
-    id: "SHOP-ALL",
-    password: "ShopPortal!42",
-  });
-  await shot(page, "02b-shop-ops");
 
   await clickText(page, /Approvals/);
   await new Promise((r) => setTimeout(r, 700));

@@ -193,4 +193,5 @@ export type View =
   | "orders"
   | "detail"
   | "performance"
-  | "approvals";
+  | "approvals"
+  | "invoices";

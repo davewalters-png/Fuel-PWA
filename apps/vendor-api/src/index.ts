@@ -421,24 +421,19 @@ app.post("/api/orders/:orderId/invoice", requireAuth, async (req, res) => {
 app.post(
   "/api/orders/:orderId/invoice-audit",
   requireAuth,
+  requireShop,
   async (req, res) => {
     try {
       const session = (req as AuthedRequest).vendorSession!;
-      const existing = await client.getVendorOrder(req.params.orderId);
-      if (
-        session.portalRole === "vendor" &&
-        existing.vendorId !== session.vendorId
-      ) {
-        res.status(403).json({ error: "Order is not assigned to this vendor" });
-        return;
-      }
       const body = RunInvoiceAuditSchema.parse({
         ...req.body,
         orderId: req.params.orderId,
       });
+      // Ensure order exists (shop may audit any vendor invoice in scope).
+      await client.getVendorOrder(req.params.orderId);
       const result = await client.runInvoiceAudit({
         ...body,
-        requestedBy: `${session.portalRole}:${session.vendorName}`,
+        requestedBy: `shop:${session.vendorName}`,
       });
       res.json({
         ...result,

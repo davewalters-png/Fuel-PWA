@@ -168,7 +168,7 @@ def build(pdf_path: Path, shots: dict[str, Path | None]) -> None:
         c,
         f,
         "What the Vendor Portal can do",
-        "Vendor repair lifecycle, optional AI invoice audit, and shop performance monitoring for TMT Fleet Maintenance.",
+        "Vendor repair lifecycle and shop performance monitoring for TMT Fleet Maintenance, including shop-only AI invoice audit.",
     )
     c.setFillColor(BLUE_DARK)
     c.setFont(f["b"], 11)
@@ -183,7 +183,6 @@ def build(pdf_path: Path, shots: dict[str, Path | None]) -> None:
             "Ask clarifying questions on an assigned repair order (threaded Q&A).",
             "Submit estimates with labor hours; compare to standard repair time (SRT) when published.",
             "Await shop approval; start work only after approval; upload final invoice to TMT scanning.",
-            "Optionally select AI invoice audit on upload (never automatic).",
         ],
     )
     c.setFillColor(BLUE_DARK)
@@ -197,7 +196,7 @@ def build(pdf_path: Path, shots: dict[str, Path | None]) -> None:
         [
             "Operations dashboard filtered by TMT shop (questions, approvals, invoice pipeline).",
             "Approve or reject vendor estimates; answer vendor questions with notes.",
-            "Manually run AI invoice audit for parts pricing, regional labor, duplicates, and recommendations.",
+            "Invoice audit queue (shop only): manually run AI audit for parts, regional labor, duplicates, recommendations.",
             "Vendor performance: invoice vs estimate, estimated/actual labor vs SRT, on-time %, approval turnaround.",
         ],
     )
@@ -270,10 +269,9 @@ def build(pdf_path: Path, shots: dict[str, Path | None]) -> None:
         [
             "Start work / mark ready for invoice on approved orders.",
             "Upload PDF invoice with actual labor hours → TMT vendor invoice scanning job.",
-            "Optional checkbox: Also run AI invoice audit on upload.",
         ],
         shots.get("vendor_invoice"),
-        380,
+        400,
     )
 
     page_shot(
@@ -281,13 +279,13 @@ def build(pdf_path: Path, shots: dict[str, Path | None]) -> None:
         f,
         6,
         total,
-        "5. AI invoice audit (manual)",
-        "Opt-in review of parts pricing, regional labor, duplicates, and payment recommendations.",
+        "5. AI invoice audit (shop only)",
+        "Shop Invoice audit queue — manual parts, regional labor, duplicates, and payment recommendations.",
         [
-            "Run from order detail (shop or vendor) or select on invoice upload — never automatic.",
+            "Shop portal only. Vendors cannot run or trigger AI audit. Never automatic.",
+            "Open an invoice from Invoice audit → Run AI invoice audit.",
             "Checks parts vs regional/OEM ceilings, labor vs regional index and SRT, duplicate parts, estimate/authorization gaps.",
             "Returns verdict (Approve / Approve with exceptions / Hold for correction), open amount, findings, and recommendations.",
-            "Demo order VRO-09991 is seeded with duplicate and pricing findings for walkthrough.",
         ],
         shots.get("ai_audit"),
         360,

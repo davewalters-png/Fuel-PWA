@@ -8,14 +8,14 @@ When a standard repair time is published for the job, the vendor sees it beside 
 
 Estimates above the authorized amount are rejected. Once submitted, the order waits for shop approval — the vendor cannot invoice until the shop says proceed.
 
-After approval, the vendor starts work, marks the job ready for invoice, and uploads the final PDF with actual labor hours for TMT scanning. Optionally, they can select AI invoice audit on upload.
+After approval, the vendor starts work, marks the job ready for invoice, and uploads the final PDF with actual labor hours for TMT scanning.
 
 On the shop side, operations staff see open questions and estimates awaiting approval, filtered by TMT shop.
 
 Shop supervisors answer vendor questions, then approve or reject the estimate with notes that appear back on the vendor order.
 
-When needed, shop or vendor can manually run an AI invoice audit. It checks parts pricing, regional labor variance, duplicate parts, estimate and authorization gaps, then returns a verdict with recommendations. It never runs automatically.
+From the shop Invoice audit queue, staff can manually run an AI invoice audit. It checks parts pricing, regional labor variance, duplicate parts, estimate and authorization gaps, then returns a verdict with recommendations. It is shop-only and never runs automatically.
 
 Vendor performance monitoring compares invoice totals to estimates, and compares both estimated and actual labor hours to standard repair times when available — plus on-time completion and approval turnaround.
 
-That is the Trimble Vendor Portal end to end: vendor questions, estimates, approvals, invoices, optional AI audit, and shop performance against estimates and standard repair times in TMT Fleet Maintenance. Thank you.
+That is the Trimble Vendor Portal end to end: vendor questions, estimates, approvals, invoices, shop-side AI audit, and performance against estimates and standard repair times in TMT Fleet Maintenance. Thank you.

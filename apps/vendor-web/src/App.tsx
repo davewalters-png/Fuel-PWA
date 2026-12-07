@@ -282,7 +282,6 @@ export function App() {
   const [invoiceFile, setInvoiceFile] = useState<File | null>(null);
   const [invoiceNotes, setInvoiceNotes] = useState("");
   const [actualLaborHours, setActualLaborHours] = useState("");
-  const [runAiAuditOnUpload, setRunAiAuditOnUpload] = useState(false);
 
   const [approvalNotes, setApprovalNotes] = useState("");
 
@@ -297,6 +296,14 @@ export function App() {
   const isShop = session?.portalRole === "shop";
   const headline =
     summaries.find((s) => s.shopId === "ALL") ?? summaries[0] ?? null;
+  const invoiceAuditOrders = orders.filter(
+    (o) =>
+      Boolean(o.invoiceNumber) ||
+      o.invoiceTotal != null ||
+      ["InvoicePending", "InvoiceSubmitted", "InvoiceScanning", "Closed"].includes(
+        o.status,
+      ),
+  );
 
   async function refreshLists(selectedShop = shopId) {
     // Prefer stored session so shop fetches work immediately after login
@@ -567,7 +574,6 @@ export function App() {
         fileContentBase64,
         contentType: invoiceFile.type || "application/pdf",
         notes: invoiceNotes || undefined,
-        runAiAudit: runAiAuditOnUpload,
       })) as { success: boolean; message: string; scanJobId?: string };
 
       setToast({
@@ -578,7 +584,6 @@ export function App() {
       });
       if (result.success) {
         setInvoiceFile(null);
-        setRunAiAuditOnUpload(false);
         await reloadSelected(selected.orderId);
       }
     } catch (err) {
@@ -748,12 +753,16 @@ export function App() {
     const estLabor = selected.estimatedLaborHours ?? laborHoursPreview;
     const srtVar = srtCompare(estLabor, srt);
     const canRunAiAudit =
-      Boolean(selected.invoiceNumber) ||
-      selected.invoiceTotal != null ||
-      Boolean(selected.estimateLines?.length) ||
-      ["InvoicePending", "InvoiceSubmitted", "InvoiceScanning", "Closed"].includes(
-        selected.status,
-      );
+      isShop &&
+      (Boolean(selected.invoiceNumber) ||
+        selected.invoiceTotal != null ||
+        Boolean(selected.estimateLines?.length) ||
+        [
+          "InvoicePending",
+          "InvoiceSubmitted",
+          "InvoiceScanning",
+          "Closed",
+        ].includes(selected.status));
 
     return (
       <div className="stack">
@@ -848,7 +857,15 @@ export function App() {
               type="button"
               className="btn btn-ghost"
               onClick={() =>
-                setView(isShop ? "approvals" : "orders")
+                setView(
+                  isShop
+                    ? selected.invoiceNumber ||
+                      selected.status === "InvoiceScanning" ||
+                      selected.status === "Closed"
+                      ? "invoices"
+                      : "approvals"
+                    : "orders",
+                )
               }
             >
               Back
@@ -886,13 +903,13 @@ export function App() {
           </div>
         </section>
 
-        {(canRunAiAudit || selected.invoiceAudit) && (
+        {isShop && (canRunAiAudit || selected.invoiceAudit) && (
           <section className="panel">
             <h2>AI invoice audit</h2>
             <p className="lead">
-              Manually selected review of parts pricing, regional labor variance,
-              duplicate parts, estimate/authorization gaps, and recommended
-              actions. Not run automatically.
+              Shop-only, manually selected review of parts pricing, regional
+              labor variance, duplicate parts, estimate/authorization gaps, and
+              recommended actions. Not run automatically.
             </p>
             {!selected.invoiceAudit && (
               <div className="form-actions">
@@ -1211,18 +1228,6 @@ export function App() {
                   onChange={(e) => setInvoiceNotes(e.target.value)}
                 />
               </div>
-              <label className="check-row" htmlFor="inv-ai-audit">
-                <input
-                  id="inv-ai-audit"
-                  type="checkbox"
-                  checked={runAiAuditOnUpload}
-                  onChange={(e) => setRunAiAuditOnUpload(e.target.checked)}
-                />
-                <span>
-                  Also run AI invoice audit (parts pricing, regional labor,
-                  duplicates, recommendations)
-                </span>
-              </label>
               <div className="form-actions">
                 <button
                   type="submit"
@@ -1406,6 +1411,16 @@ export function App() {
       >
         Approvals
         {approvalOrders.length > 0 ? ` (${approvalOrders.length})` : ""}
+      </button>
+      <button
+        type="button"
+        className={`nav-tab ${view === "invoices" ? "active" : ""}`}
+        onClick={() => setView("invoices")}
+      >
+        Invoice audit
+        {invoiceAuditOrders.length > 0
+          ? ` (${invoiceAuditOrders.length})`
+          : ""}
       </button>
       <button
         type="button"
@@ -1738,6 +1753,62 @@ export function App() {
                         <td>{money(o.vendorEstimate)}</td>
                         <td>{o.estimatedLaborHours ?? "—"}</td>
                         <td>{o.standardRepairHours ?? "—"}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </section>
+        )}
+
+        {view === "invoices" && isShop && (
+          <section className="panel">
+            <h2>Invoice audit queue</h2>
+            <p className="lead">
+              Open a vendor invoice to manually run AI audit for parts pricing,
+              regional labor, duplicates, and recommendations. Shop staff only.
+            </p>
+            {invoiceAuditOrders.length === 0 ? (
+              <p className="empty">No vendor invoices ready for audit.</p>
+            ) : (
+              <div className="table-wrap">
+                <table className="data">
+                  <thead>
+                    <tr>
+                      <th>Order</th>
+                      <th>Vendor</th>
+                      <th>Status</th>
+                      <th>Invoice</th>
+                      <th>Total</th>
+                      <th>AI audit</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {invoiceAuditOrders.map((o) => (
+                      <tr key={o.orderId}>
+                        <td>
+                          <button
+                            type="button"
+                            className="linkish"
+                            onClick={() => void openOrder(o.orderId)}
+                          >
+                            {o.orderNumber}
+                          </button>
+                        </td>
+                        <td>{o.vendorName}</td>
+                        <td>
+                          <span className={statusBadgeClass(o.status)}>
+                            {formatStatus(o.status)}
+                          </span>
+                        </td>
+                        <td>{o.invoiceNumber ?? "—"}</td>
+                        <td>{money(o.invoiceTotal)}</td>
+                        <td>
+                          {o.invoiceAudit?.verdict ?? (
+                            <span className="muted">Not run</span>
+                          )}
+                        </td>
                       </tr>
                     ))}
                   </tbody>

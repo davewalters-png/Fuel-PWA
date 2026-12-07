@@ -416,7 +416,6 @@ export class TmtClient {
       FileContentBase64: parsed.fileContentBase64,
       Notes: parsed.notes,
       Target: "VendorInvoiceScanning",
-      RunAiAudit: Boolean(parsed.runAiAudit),
     };
 
     const raw = await this.request(
@@ -425,16 +424,6 @@ export class TmtClient {
       payload,
     );
     const scanJobId = extractScanJobId(raw) ?? `SCAN-${Date.now()}`;
-    if (parsed.runAiAudit) {
-      try {
-        await this.runInvoiceAudit({
-          orderId: parsed.orderId,
-          enrichWithLlm: true,
-        });
-      } catch {
-        // Scan still succeeds even if optional audit fails.
-      }
-    }
     return {
       success: true,
       mock: false,
@@ -442,9 +431,7 @@ export class TmtClient {
       scanJobId,
       status: "InvoiceScanning",
       scanStatus: "Queued",
-      message: parsed.runAiAudit
-        ? `Invoice sent to TMT scanning with AI audit (${scanJobId})`
-        : `Invoice sent to TMT vendor invoice scanning (${scanJobId})`,
+      message: `Invoice sent to TMT vendor invoice scanning (${scanJobId})`,
       tmtPayload: { ...payload, FileContentBase64: "[omitted]" },
       rawResponse: raw,
     };

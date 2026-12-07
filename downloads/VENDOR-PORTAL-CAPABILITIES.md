@@ -11,7 +11,7 @@ Sign-in is required before any orders, estimates, approvals, invoices, or AI aud
 | **Vendor** | TMT Vendor Master password, portal security token, or optional OIDC SSO |
 | **Shop** | Shop portal password / token (fleet operations staff) |
 
-API routes require a Bearer session. Vendor users only see their assigned orders; shop users can approve work, run AI audits, and view performance.
+API routes require a Bearer session. Vendor users only see their assigned orders; shop users can approve work, run AI invoice audits, and view performance.
 
 ### Mock demo logins
 
@@ -30,7 +30,6 @@ API routes require a Bearer session. Vendor users only see their assigned orders
 5. **Await shop approval** before work / invoice  
 6. **Start work** after approval; mark ready for invoice  
 7. **Upload final invoice** (PDF/image + actual labor hours) → **TMT vendor invoice scanning**  
-8. **Optional AI invoice audit** — manually selected on upload or from order detail  
 
 Lifecycle on each order: Assigned → Questions → Estimate → Approval → In progress → Invoice → Done.
 
@@ -38,7 +37,7 @@ Lifecycle on each order: Assigned → Questions → Estimate → Approval → In
 
 1. **Operations dashboard** — questions open, estimates awaiting approval, in progress, invoice pipeline (filter by TMT shop)  
 2. **Approvals** — answer vendor questions; approve or reject estimates with notes  
-3. **AI invoice audit (manual)** — parts pricing, regional labor variance, SRT hours, duplicate parts, estimate/authorization gaps, with verdict and recommendations  
+3. **Invoice audit (shop only)** — open vendor invoices and manually run AI audit  
 4. **Vendor performance** monitoring:
    - Invoice vs estimate variance %  
    - Estimated labor vs SRT %  
@@ -47,9 +46,11 @@ Lifecycle on each order: Assigned → Questions → Estimate → Approval → In
    - Questions asked / average approval turnaround  
 5. **Post vendor repair orders** with optional SRT hours and source  
 
-## AI invoice audit (manual)
+## AI invoice audit (shop only, manual)
 
-Never automatic. Shop or vendor opts in from order detail (**Run AI invoice audit**) or via checkbox on invoice upload.
+Shop staff only. Vendors cannot run or trigger AI audit. Never automatic.
+
+**How:** Shop portal → **Invoice audit** → open an order → **Run AI invoice audit**.
 
 Checks:
 - Parts pricing vs demo OEM/dealer / regional ceilings  
@@ -65,7 +66,7 @@ Returns a verdict (**Approve for payment** / **Approve with exceptions** / **Hol
 
 | File | Contents |
 |------|----------|
-| `Trimble-Vendor-Portal-Walkthrough.pdf` | Illustrated walkthrough (login, vendor lifecycle, AI audit, shop approvals & performance) |
+| `Trimble-Vendor-Portal-Walkthrough.pdf` | Illustrated walkthrough (login, vendor lifecycle, shop AI audit, approvals & performance) |
 | `Trimble-Vendor-Portal-Walkthrough.mp4` | Professionally narrated demo |
 | `Trimble-Vendor-Portal-Walkthrough.mp3` | Narration audio track |
 | `VENDOR-PORTAL-CAPABILITIES.md` | This summary |

@@ -61,8 +61,6 @@ export const InvoiceUploadSchema = z.object({
     .or(z.literal("image/png"))
     .or(z.literal("image/jpeg")),
   notes: z.string().max(2000).optional(),
-  /** When true, run AI invoice audit after queueing the scan (manual opt-in). */
-  runAiAudit: z.boolean().optional().default(false),
 });
 
 export type InvoiceUploadInput = z.infer<typeof InvoiceUploadSchema>;

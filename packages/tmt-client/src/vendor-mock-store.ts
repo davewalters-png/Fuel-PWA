@@ -765,11 +765,6 @@ export function mockUploadInvoice(
   order.invoiceScanJobId = scanJobId;
   order.invoiceScanStatus = "Processing";
   order.status = "InvoiceScanning";
-  if (input.runAiAudit) {
-    order.invoiceAudit = runDeterministicInvoiceAudit(order, {
-      requestedBy: "vendor-upload",
-    });
-  }
   touch(order);
 
   const tmtPayload = {
@@ -783,7 +778,6 @@ export function mockUploadInvoice(
     ContentLength: Math.round((input.fileContentBase64.length * 3) / 4),
     Target: "VendorInvoiceScanning",
     Notes: input.notes,
-    RunAiAudit: Boolean(input.runAiAudit),
   };
 
   return {
@@ -793,9 +787,7 @@ export function mockUploadInvoice(
     scanJobId,
     status: order.status,
     scanStatus: "Processing",
-    message: input.runAiAudit
-      ? `Invoice ${input.invoiceNumber} queued for TMT scanning; AI audit attached`
-      : `Invoice ${input.invoiceNumber} queued for TMT vendor invoice scanning`,
+    message: `Invoice ${input.invoiceNumber} queued for TMT vendor invoice scanning`,
     extractedFields: {
       invoiceNumber: input.invoiceNumber,
       invoiceTotal: input.invoiceTotal,
@@ -803,11 +795,7 @@ export function mockUploadInvoice(
       vendorName: order.vendorName,
     },
     tmtPayload,
-    rawResponse: {
-      scanJobId,
-      status: "Queued",
-      auditId: order.invoiceAudit?.auditId,
-    },
+    rawResponse: { scanJobId, status: "Queued" },
   };
 }
 
